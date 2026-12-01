@@ -1,0 +1,72 @@
+/*
+Copyright © 2020 Dmytro Korniienko (kDn)
+JeeUI2 lib used under MIT License Copyright (c) 2019 Marsel Akhkamov
+
+    This file is part of FireLamp_JeeUI.
+
+    FireLamp_JeeUI is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    FireLamp_JeeUI is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with FireLamp_JeeUI.  If not, see <https://www.gnu.org/licenses/>.
+
+  (Этот файл — часть FireLamp_JeeUI.
+
+   FireLamp_JeeUI - свободная программа: вы можете перераспространять ее и/или
+   изменять ее на условиях Стандартной общественной лицензии GNU в том виде,
+   в каком она была опубликована Фондом свободного программного обеспечения;
+   либо версии 3 лицензии, либо (по вашему выбору) любой более поздней
+   версии.
+
+   FireLamp_JeeUI распространяется в надежде, что она будет полезной,
+   но БЕЗО ВСЯКИХ ГАРАНТИЙ; даже без неявной гарантии ТОВАРНОГО ВИДА
+   или ПРИГОДНОСТИ ДЛЯ ОПРЕДЕЛЕННЫХ ЦЕЛЕЙ. Подробнее см. в Стандартной
+   общественной лицензии GNU.
+
+   Вы должны были получить копию Стандартной общественной лицензии GNU
+   вместе с этой программой. Если это не так, см.
+   <https://www.gnu.org/licenses/>.)
+*/
+
+#ifndef __USER_CONFIG_H
+#define __USER_CONFIG_H
+
+// Все пользовательские настройки находятся здесь.
+// В первую очередь будут использоваться настройки из этого файла
+// В случае отсутствия какой-либо системной настройки в этом файле будет применено значение по-умолчанию из системного файла config.h
+
+// Для того чтобы изменения в этом файле вступили в силу его необходимо
+// СКОПИРОВАТЬ под именем user_config.h, в дальнейшем при обновлении репозитория (git pull, git reset, и т.п.)
+// пользовательский файл с настройками user_config.h обновляться не будет
+
+// Если что-то закомментировано, то будут использоваться настройки по-умолчанию из системного файла config.h
+// Полезно для случаев, когда вы не знаете что за параметр и хотите оставить как есть, не меняя
+
+
+/*
+
+Рекоммендуемая таблица назначения выводов по-умолчанию
+https://github.com/vortigont/FireLamp_JeeUI/wiki/%D0%9D%D0%B0%D0%B7%D0%BD%D0%B0%D1%87%D0%B5%D0%BD%D0%B8%D0%B5-%D0%B2%D1%8B%D0%B2%D0%BE%D0%B4%D0%BE%D0%B2
+
+
+*/
+
+//------------------------------ Основные Настройки
+#define LANG_FILE                   "text_res-RUS.h"         // для других языков при компиляции менять постфикс файла "text_res-***.h". 
+                                                             // Наличие нужного файла перевода смотреть в папке include в основной папке проекта 
+
+//#define MIC_PIN               (-1)                           // пин для микрофона
+//#define MIC_POLLRATE          (100U)                         // как часто опрашиваем микрофон, мс
+//#define FAST_ADC_READ                                        // микрофон, использовать полный диапазон звуковых частот, если закомментировано, то будет до 5кГц, но сэкономит память и проще обсчитать...
+//#define SAMPLING_FREQ         (18000U*2U)
+//#define SPEED_ADJ (float)NUM_LEDS/256                         // Без надобности не трогать! Поправка скорости риал-тайм эффектов относительно размеров метрицы.
+
+
+#endif
