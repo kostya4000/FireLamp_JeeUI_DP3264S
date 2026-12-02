@@ -229,6 +229,7 @@ static constexpr const char* T_Active = "Active";
 static constexpr const char* T_active = "active";
 static constexpr const char* T_arg = "arg";
 static constexpr const char* T_datefmt = "datefmt";
+static constexpr const char* T_monfmt  = "monfmt";   // 1=полный месяц, 0=сокращённый
 static constexpr const char* T_cfg = "cfg";
 static constexpr const char* T_clicks = "clicks";
 static constexpr const char* T_cmd = "cmd";

@@ -159,6 +159,7 @@ void ClockModule::load_cfg(JsonVariantConst cfg){
   date.color = cfg[T_color3] | DEFAULT_TEXT_COLOR;
   date.font_index = cfg[T_font3];
   date.alpha_bg = cfg[T_alpha_b2];
+  date_mon_full = cfg[T_monfmt] | 1;
   if (cfg[T_datefmt])
     date.datefmt = cfg[T_datefmt].as<const char*>();
 
@@ -171,6 +172,7 @@ void ClockModule::load_cfg(JsonVariantConst cfg){
     _textmask_date = std::make_unique<Arduino_Canvas_Mono>(date.w, date.h, nullptr);
     _textmask_date->begin();
     _textmask_date->setTextWrap(false);
+    _textmask_date->setUTF8Print(true);   // кириллица в дате (многобайтовый UTF-8)
 
     date.cb.callback = [&](LedFB_GFX *gfx){
       std::unique_lock<std::mutex> lock(mtx, std::defer_lock);
@@ -219,9 +221,18 @@ void ClockModule::generate_cfg(JsonVariant cfg) const {
   cfg[T_alpha_b2] = date.alpha_bg;
   cfg[T_font3] = date.font_index;
   cfg[T_datefmt] = date.datefmt;
+  cfg[T_monfmt] = date_mon_full ? 1 : 0;
 }
 
 void ClockModule::moduleRunner(){
+  // смена языка в веб-панели — перерисовать дату/часы
+  static std::string _prev_lang;
+  const char* _cur_lang = embui.getLang();
+  if (_prev_lang != (_cur_lang ? _cur_lang : "")) {
+    _prev_lang = _cur_lang ? _cur_lang : "";
+    redraw = true;
+  }
+
   std::time_t now;
   std::time(&now);
   std::tm *tm = std::localtime(&now);
@@ -269,13 +280,75 @@ void ClockModule::_print_clock(std::tm *tm){
   }
 }
 
+// strftime на ESP32 всегда отдаёт английские %A/%B (C-locale).
+// Подставляем названия на нужном языке до вызова strftime.
+static const char* const _ru_wday_full[7] = {
+  "Воскресенье","Понедельник","Вторник","Среда","Четверг","Пятница","Суббота"};
+static const char* const _ru_wday_short[7] = {
+  "Вс","Пн","Вт","Ср","Чт","Пт","Сб"};
+static const char* const _ru_mon_full[12] = {
+  "января","февраля","марта","апреля","мая","июня",
+  "июля","августа","сентября","октября","ноября","декабря"};
+static const char* const _ru_mon_short[12] = {
+  "янв","фев","мар","апр","мая","июн",
+  "июл","авг","сен","окт","ноя","дек"};
+
+static const char* const _en_wday_full[7] = {
+  "Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"};
+static const char* const _en_wday_short[7] = {
+  "Sun","Mon","Tue","Wed","Thu","Fri","Sat"};
+static const char* const _en_mon_full[12] = {
+  "January","February","March","April","May","June",
+  "July","August","September","October","November","December"};
+static const char* const _en_mon_short[12] = {
+  "Jan","Feb","Mar","Apr","May","Jun",
+  "Jul","Aug","Sep","Oct","Nov","Dec"};
+
+static std::string _date_fmt_loc(const std::string& fmt, const std::tm& tm, bool ru, bool mon_full){
+  const char* const* wf = ru ? _ru_wday_full : _en_wday_full;
+  const char* const* ws = ru ? _ru_wday_short : _en_wday_short;
+  const char* const* mf = ru ? _ru_mon_full : _en_mon_full;
+  const char* const* ms = ru ? _ru_mon_short : _en_mon_short;
+
+  std::string out; out.reserve(fmt.size()+32);
+  for (size_t i=0; i<fmt.size(); ++i){
+    if (fmt[i] != '%' || i+1 >= fmt.size()){ out += fmt[i]; continue; }
+    char c = fmt[i+1];
+    const char* rep = nullptr;
+    switch (c){
+      case 'A': rep = wf[(tm.tm_wday+7)%7]; break;
+      case 'a': rep = ws[(tm.tm_wday+7)%7]; break;
+      case 'B':
+      case 'b':
+      case 'h': rep = mon_full ? mf[(tm.tm_mon+12)%12] : ms[(tm.tm_mon+12)%12]; break;
+      case '%': out += "%%"; ++i; continue;
+    }
+    if (rep){ out += rep; ++i; }
+    else { out += '%'; out += c; ++i; }
+  }
+  return out;
+}
+
 void ClockModule::_print_date(std::tm *tm){
   std::lock_guard<std::mutex> lock(mtx);
   _textmask_date->fillScreen(0);
-  char result[20];
+  char result[64];
 
-  std::strftime(result, std::size(result), date.datefmt.c_str(), tm);
-  _textmask_date->setFont(fonts[date.font_index]);
+  const char* _lang = embui.getLang();
+  bool ru = (_lang && strcmp(_lang, "ru") == 0);
+  std::string dfmt = _date_fmt_loc(date.datefmt, *tm, ru, date_mon_full);
+  std::strftime(result, std::size(result), dfmt.c_str(), tm);
+
+  // Если в дате есть кириллица, а выбранный шрифт её не содержит —
+  // используем кириллический шрифт (5x8), иначе текст будет пустым.
+  uint8_t fidx = date.font_index;
+  bool has_cyr = false;
+  for (const char* p = result; *p; ++p) if ((uint8_t)*p >= 0x80) { has_cyr = true; break; }
+  if (has_cyr && ru){
+    // кириллические шрифты в списке: 0, 1, 2, 20
+    if (!(fidx == 0 || fidx == 1 || fidx == 2 || fidx == 20)) fidx = 0;
+  }
+  _textmask_date->setFont(fonts[fidx]);
   _textmask_date->setCursor(date.baseline_shift_x, date.h - date.baseline_shift_y);
 
   _textmask_date->print(result);

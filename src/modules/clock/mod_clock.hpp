@@ -68,6 +68,7 @@ struct Clock {
     Clock clk{};
     TextBitMapCfg date{};
     bool date_show;
+    bool date_mon_full{true};   // полное или сокращённое имя месяца
     // last timestamp
     std::time_t last_date;
     // flag that indicates screen needs a refresh
