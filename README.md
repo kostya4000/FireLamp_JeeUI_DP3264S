@@ -1,6 +1,12 @@
 __[CHANGELOG](/CHANGELOG.md)__ | [![PlatformIO CI](https://github.com/vortigont/FireLamp_JeeUI/actions/workflows/pio_build.yml/badge.svg)](https://github.com/vortigont/FireLamp_JeeUI/actions/workflows/pio_build.yml)
 
 ## Огненная лампа FireLamp_EmbUI
+
+> **Форк для панели DP3264S 128×64 (ESP32-S3)**
+>
+> Этот репозиторий адаптирован под панель P2.5 128×64 на драйвере DP3264S
+> (ESP32-S3-N16R8, bit-bang, ~45 fps). Все изменения, настройки, сборка и
+> ограничения описаны в **[README_DP3264S.md](README_DP3264S.md)**.
 Информер, лампа, гирлянда с поддержкой светодиодных матриц/лент ws2812 и HUB75 RGB панелей.
 
 Канал в Telegram для общения пользователей прошивки - [LampDevs](https://t.me/LampDevs)
