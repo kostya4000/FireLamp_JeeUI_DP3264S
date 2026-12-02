@@ -50,6 +50,7 @@
 // modules
 #include "fonts.h"
 #include "clock/mod_clock.hpp"
+#include "tetrisclock/mod_tetrisclock.hpp"
 #include "omnicron/omnicron.hpp"
 #include "mod_textq.hpp"
 #include "weather/weather.hpp"
@@ -59,9 +60,10 @@
 
 
 // array with all available module names (labels) we can run
-static constexpr std::array<const char*, 7> wdg_list = {
+static constexpr std::array<const char*, 8> wdg_list = {
   T_alrmclock,
   T_clock,
+  T_tetrisclock,
   T_narodmon,
   T_omnicron,
   T_txtscroll,
@@ -458,6 +460,8 @@ void ModuleManager::_spawn(const char* label){
 
   if(std::string_view(label).compare(T_clock) == 0){
     w = std::make_unique<ClockModule>();
+  } else if(std::string_view(label).compare(T_tetrisclock) == 0){
+    w = std::make_unique<TetrisClockModule>();
   } else if(std::string_view(label).compare(T_alrmclock) == 0){
     w = std::make_unique<AlarmClock>();
   } else if(std::string_view(label).compare(T_txtscroll) == 0){
