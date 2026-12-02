@@ -1,0 +1,403 @@
+#include "mqtt_hass.hpp"
+
+#include <cstring>
+#include <mutex>
+#include <ArduinoJson.h>
+#include "EmbUI.h"
+#include "main.h"
+#include "lamp.h"
+#include "components.hpp"
+#include "modules/mod_manager.hpp"
+#include "char_const.h"
+#include "evtloop.h"
+#include "log.h"
+
+namespace {
+
+// MQTT action to switch effect by its firmware label (name)
+constexpr const char* A_eff_set_name = "eff_set_name";
+
+constexpr const char* MQTT_DISCOVERY_PREFIX = "homeassistant";
+constexpr const char* MQTT_ONLINE = "pub_online";       // -> <prefix>pub/online
+constexpr const char* MQTT_PWR = "pub_pwr";             // -> <prefix>pub/pwr
+constexpr const char* MQTT_BRIGHT = "pub_bright";       // -> <prefix>pub/bright
+constexpr const char* MQTT_EFF = "pub_eff";             // -> <prefix>pub/eff
+constexpr const char* MQTT_EFF_NAME = "pub_effname";    // -> <prefix>pub/effname
+constexpr const char* MQTT_TETRIS = "pub_tetris";       // -> <prefix>pub/tetris
+constexpr const char* MQTT_ACK = "pub_ack";             // -> <prefix>pub/ack
+
+constexpr const char* PAYLOAD_ONLINE = "online";
+constexpr const char* PAYLOAD_OFFLINE = "offline";
+
+char _will_topic[128] = {};
+String _will_prefix;
+bool _will_armed = false;
+
+bool _connected = false;
+uint32_t _last_check = 0;
+
+int _last_pwr = -1;
+int _last_bri = -1;
+int _last_eff = -1;
+int _last_tetris = -1;
+
+// ---------------------------------------------------------------------------
+// Pending commands: EmbUI's MQTT parser only accepts JSON objects with a
+// "data" key. HA sends simple scalar payloads, so they are parsed here and
+// executed from the main loop task.
+// ---------------------------------------------------------------------------
+
+enum class CmdType : uint8_t { none, power, brightness, effect_name, tetris, eff_next, eff_prev, eff_idx };
+
+struct PendingCmd {
+    CmdType type = CmdType::none;
+    int32_t val = 0;
+    char name[64] = {};
+    char action[40] = {};
+};
+
+std::mutex _cmd_mtx;
+PendingCmd _cmd;
+bool _cmd_ready = false;
+
+AsyncMqttClient* _hooked_client = nullptr;
+
+
+String _configured_prefix() {
+    String p = embui.getConfig()["mqtt_topic"] | "";
+    if (p.isEmpty()) {
+        p = "EmbUI/";
+        p += embui.macid();
+        p += '/';
+    } else {
+        p.replace("$id", embui.macid());
+    }
+    return p;
+}
+
+void _arm_will() {
+    if (!embui.mqttClient) return;
+
+    String p = embui.mqttPrefix();
+    if (!p.length()) p = _configured_prefix();
+    if (_will_armed && p == _will_prefix) return;
+
+    _will_prefix = p;
+    String t = p + "pub/online";
+    strlcpy(_will_topic, t.c_str(), sizeof(_will_topic));
+    embui.mqttClient->setWill(_will_topic, 0, true, PAYLOAD_OFFLINE, strlen(PAYLOAD_OFFLINE));
+    _will_armed = true;
+    LOGD(T_Main, printf, "MQTT: Last Will topic %s\n", _will_topic);
+}
+
+void _publish_json(const String& topic, JsonDocument& doc) {
+    if (!embui.mqttAvailable()) return;
+    String payload;
+    serializeJson(doc, payload);
+    embui.mqttClient->publish(topic.c_str(), 0, true, payload.c_str(), payload.length());
+}
+
+void _add_device(JsonObject o, const String& uid) {
+    JsonObject dev = o["dev"].to<JsonObject>();
+    JsonArray ids = dev["ids"].to<JsonArray>();
+    ids.add(uid);
+    dev["name"] = embui.hostname();
+    dev["mf"] = "FireLamp_JeeUI";
+    dev["mdl"] = "FireLamp DP3264S 128x64";
+    dev["sw"] = LAMPFW_VERSION_STRING;
+    dev["cu"] = String("http://") + embui.hostname();
+}
+
+void _publish_discovery() {
+    if (!embui.mqttAvailable()) return;
+
+    const String prefix = embui.mqttPrefix();
+    const String uid = String("firelamp_") + embui.macid();
+
+    // ---- light ----
+    {
+        JsonDocument doc;
+        JsonObject o = doc.to<JsonObject>();
+        o["~"] = prefix;
+        o["name"] = "FireLamp";
+        o["uniq_id"] = uid;
+        o["avty_t"] = "~pub/online";
+        o["pl_avail"] = PAYLOAD_ONLINE;
+        o["pl_not_avail"] = PAYLOAD_OFFLINE;
+        o["cmd_t"] = "~set/dev_pwrswitch";
+        o["stat_t"] = "~pub/pwr";
+        o["pl_on"] = "1";
+        o["pl_off"] = "0";
+        o["bri_cmd_t"] = "~set/dev_brightness";
+        o["bri_stat_t"] = "~pub/bright";
+        o["bri_scl"] = 255;
+
+        JsonArray effects = o["effect_list"].to<JsonArray>();
+        for (auto const& i : myLamp.effwrkr.getEffectsList())
+            effects.add(i.getLbl());
+
+        if (effects.size()) {
+            o["fx_cmd_t"] = "~set/eff_set_name";
+            o["fx_stat_t"] = "~pub/effname";
+            o["fx_val_tpl"] = "{{ value }}";
+        }
+
+        _add_device(o, uid);
+        _publish_json(String(MQTT_DISCOVERY_PREFIX) + "/light/" + uid + "/config", doc);
+    }
+
+    // ---- Tetris clock module switch ----
+    {
+        JsonDocument doc;
+        JsonObject o = doc.to<JsonObject>();
+        o["~"] = prefix;
+        o["name"] = "Tetris Time";
+        o["uniq_id"] = uid + "_tetris";
+        o["avty_t"] = "~pub/online";
+        o["pl_avail"] = PAYLOAD_ONLINE;
+        o["pl_not_avail"] = PAYLOAD_OFFLINE;
+        o["cmd_t"] = "~set/set_modstate_tetrisclock";
+        o["stat_t"] = "~pub/tetris";
+        o["pl_on"] = "1";
+        o["pl_off"] = "0";
+        o["ic"] = "mdi:clock-digital";
+
+        _add_device(o, uid);
+        _publish_json(String(MQTT_DISCOVERY_PREFIX) + "/switch/" + uid + "_tetris/config", doc);
+    }
+
+    // ---- effect select ----
+    {
+        JsonDocument doc;
+        JsonObject o = doc.to<JsonObject>();
+        o["~"] = prefix;
+        o["name"] = "FireLamp Effect";
+        o["uniq_id"] = uid + "_effect";
+        o["avty_t"] = "~pub/online";
+        o["pl_avail"] = PAYLOAD_ONLINE;
+        o["pl_not_avail"] = PAYLOAD_OFFLINE;
+        o["cmd_t"] = "~set/eff_set_name";
+        o["stat_t"] = "~pub/effname";
+
+        JsonArray options = o["options"].to<JsonArray>();
+        for (auto const& i : myLamp.effwrkr.getEffectsList())
+            options.add(i.getLbl());
+
+        _add_device(o, uid);
+        if (options.size())
+            _publish_json(String(MQTT_DISCOVERY_PREFIX) + "/select/" + uid + "_effect/config", doc);
+    }
+}
+
+void _publish_state(bool force) {
+    const bool pwr = myLamp.getPwr();
+    const int bri = myLamp.getBrightness();
+    const int eff = static_cast<int>(myLamp.effwrkr.getCurrentEffectNumber());
+    const int tetris = zookeeper.getModuleStatus(T_tetrisclock) ? 1 : 0;
+
+    if (force || pwr != _last_pwr) {
+        embui.publish(MQTT_PWR, pwr ? "1" : "0", true);
+        _last_pwr = pwr;
+    }
+
+    if (force || bri != _last_bri) {
+        embui.publish(MQTT_BRIGHT, bri, true);
+        _last_bri = bri;
+    }
+
+    if (force || eff != _last_eff) {
+        embui.publish(MQTT_EFF, eff, true);
+        embui.publish(MQTT_EFF_NAME, EffectsListItem_t::getLbl(static_cast<effect_t>(eff)), true);
+        _last_eff = eff;
+    }
+
+    if (force || tetris != _last_tetris) {
+        embui.publish(MQTT_TETRIS, tetris ? "1" : "0", true);
+        _last_tetris = tetris;
+    }
+}
+
+bool _switch_effect_by_name(const char* name) {
+    if (!name || !*name) return false;
+    for (auto const& i : myLamp.effwrkr.getEffectsList()) {
+        if (!strcmp(i.getLbl(), name)) {
+            LOGI(T_Main, printf, "MQTT: switch effect to '%s'\n", name);
+            myLamp.switcheffect(effswitch_t::num, i.eid);
+            return true;
+        }
+    }
+    LOGW(T_Main, printf, "MQTT: unknown effect '%s'\n", name);
+    return false;
+}
+
+void _eff_set_name_cb(Interface * /*interf*/, JsonVariantConst data, const char* /*action*/) {
+    if (!data.is<const char*>()) return;
+    _switch_effect_by_name(data.as<const char*>());
+}
+
+// ---------------------------------------------------------------------------
+// Raw MQTT command parsing (scalar payloads)
+// ---------------------------------------------------------------------------
+
+bool _as_bool(const JsonVariantConst& v, bool& out) {
+    if (v.is<bool>()) { out = v.as<bool>(); return true; }
+    if (v.is<int>()) { out = v.as<int>() != 0; return true; }
+    if (v.is<const char*>()) {
+        String s(v.as<const char*>());
+        s.toLowerCase();
+        if (s == "1" || s == "on" || s == "true") { out = true; return true; }
+        if (s == "0" || s == "off" || s == "false") { out = false; return true; }
+    }
+    return false;
+}
+
+void _queue_cmd(CmdType type, int32_t val = 0, const char* name = nullptr, const char* action = nullptr) {
+    std::lock_guard<std::mutex> lock(_cmd_mtx);
+    _cmd.type = type;
+    _cmd.val = val;
+    if (name)
+        strlcpy(_cmd.name, name, sizeof(_cmd.name));
+    else
+        _cmd.name[0] = 0;
+    if (action)
+        strlcpy(_cmd.action, action, sizeof(_cmd.action));
+    else
+        _cmd.action[0] = 0;
+    _cmd_ready = true;
+}
+
+void _mqtt_on_message(char* topic, char* payload, AsyncMqttClientMessageProperties /*properties*/,
+                      size_t len, size_t index, size_t total) {
+    if (index || len != total || !payload || !topic) return;
+
+    String p = embui.mqttPrefix();
+    if (!p.length()) return;
+    String t(topic);
+    if (!t.startsWith(p + "set/")) return;
+
+    String act = t.substring(p.length() + 4);
+    act.replace('/', '_');
+
+    // JSON objects are handled by EmbUI itself ({"data": ...})
+    size_t i = 0;
+    while (i < len && isspace((unsigned char)payload[i])) ++i;
+    if (i < len && payload[i] == '{') return;
+
+    JsonDocument doc;
+    DeserializationError err = deserializeJson(doc, payload, len);
+    if (err) {
+        // bare string payload, e.g. effect name or ON/OFF
+        String s(payload, len);
+        s.trim();
+        doc.set(s.c_str());
+    }
+    JsonVariantConst v = doc.as<JsonVariantConst>();
+
+    if (act == "dev_pwrswitch") {
+        bool on;
+        if (_as_bool(v, on)) _queue_cmd(CmdType::power, on ? 1 : 0, nullptr, act.c_str());
+    } else if (act == "dev_brightness") {
+        if (v.is<int>())
+            _queue_cmd(CmdType::brightness, constrain(v.as<int>(), 0, 255), nullptr, act.c_str());
+        else if (v.is<const char*>())
+            _queue_cmd(CmdType::brightness, constrain(atoi(v.as<const char*>()), 0, 255), nullptr, act.c_str());
+    } else if (act == "eff_set_name") {
+        if (v.is<const char*>()) _queue_cmd(CmdType::effect_name, 0, v.as<const char*>(), act.c_str());
+    } else if (act == "set_modstate_tetrisclock") {
+        bool on;
+        if (_as_bool(v, on)) _queue_cmd(CmdType::tetris, on ? 1 : 0, nullptr, act.c_str());
+    } else if (act == "eff_sw_next") {
+        _queue_cmd(CmdType::eff_next, 0, nullptr, act.c_str());
+    } else if (act == "eff_sw_prev") {
+        _queue_cmd(CmdType::eff_prev, 0, nullptr, act.c_str());
+    } else if (act == "eff_sw_idx") {
+        if (v.is<int>()) _queue_cmd(CmdType::eff_idx, v.as<int>(), nullptr, act.c_str());
+    }
+}
+
+void _hook_client() {
+    if (!embui.mqttClient) {
+        _hooked_client = nullptr;
+        return;
+    }
+    if (_hooked_client == embui.mqttClient.get()) return;
+    embui.mqttClient->onMessage(_mqtt_on_message);
+    _hooked_client = embui.mqttClient.get();
+    LOGD(T_Main, println, "MQTT: raw command handler attached");
+}
+
+void _process_pending() {
+    PendingCmd cmd;
+    {
+        std::lock_guard<std::mutex> lock(_cmd_mtx);
+        if (!_cmd_ready) return;
+        cmd = _cmd;
+        _cmd_ready = false;
+    }
+
+    switch (cmd.type) {
+        case CmdType::power:
+            myLamp.power(cmd.val != 0);
+            break;
+        case CmdType::brightness: {
+            int b = cmd.val;
+            EVT_POST_DATA(LAMP_SET_EVENTS, e2int(evt::lamp_t::brightness), &b, sizeof(b));
+            break;
+        }
+        case CmdType::effect_name:
+            _switch_effect_by_name(cmd.name);
+            break;
+        case CmdType::tetris:
+            cmd.val ? zookeeper.start(T_tetrisclock) : zookeeper.stop(T_tetrisclock);
+            break;
+        case CmdType::eff_next:
+            myLamp.switcheffectStep(1);
+            break;
+        case CmdType::eff_prev:
+            myLamp.switcheffectStep(-1);
+            break;
+        case CmdType::eff_idx:
+            myLamp.switcheffect(effswitch_t::num, static_cast<effect_t>(cmd.val));
+            break;
+        default:
+            return;
+    }
+
+    if (cmd.action[0])
+        embui.publish(MQTT_ACK, cmd.action, false);
+}
+
+} // namespace
+
+
+void mqtt_hass_setup() {
+    embui.action.add(A_eff_set_name,
+        [](Interface *interf, JsonVariantConst data, const char *action) { _eff_set_name_cb(interf, data, action); });
+    _arm_will();
+    _hook_client();
+}
+
+void mqtt_hass_loop() {
+    _arm_will();
+    _hook_client();
+    _process_pending();
+
+    if (!embui.mqttAvailable()) {
+        _connected = false;
+        return;
+    }
+
+    if (!_connected) {
+        _connected = true;
+        LOGI(T_Main, println, "MQTT: connected, publishing Home Assistant discovery");
+        embui.publish(MQTT_ONLINE, PAYLOAD_ONLINE, true);
+        _publish_discovery();
+        _publish_state(true);
+        _last_check = millis();
+        return;
+    }
+
+    if ((uint32_t)(millis() - _last_check) < 1000) return;
+    _last_check = millis();
+    _publish_state(false);
+}
