@@ -24,6 +24,22 @@ class DP3264S_DisplayEngine : public DisplayEngine<CRGB> {
     std::shared_ptr<PixelDataBuffer<CRGB>> canvas;
     std::shared_ptr<PixelDataBuffer<CRGB>> backbuff;
     uint8_t _brt{255};
+    uint8_t _lut[256]{};                 // 8-bit -> 4-bit с запасом под дизеринг
+    uint8_t _lut_brt{0};
+
+    static const uint8_t *bayer() {
+        static const uint8_t b[16] = {0,8,2,10, 12,4,14,6, 3,11,1,9, 15,7,13,5};
+        return b;
+    }
+
+    void updateLut() {
+        if (_lut_brt == _brt) return;
+        for (int v = 0; v < 256; ++v) {
+            uint16_t s = (uint16_t)v * _brt / 255;      // масштаб яркости
+            _lut[v] = (uint8_t)((uint16_t)s * 15 * 16 / 255);  // 0..240
+        }
+        _lut_brt = _brt;
+    }
 
     std::mutex _mtx;                     // защищает frame[]
     uint16_t frame[W * H]{};             // общий RGB565-кадр
@@ -43,12 +59,19 @@ class DP3264S_DisplayEngine : public DisplayEngine<CRGB> {
     void engine_show() override {
         auto &src = (_active_buff || !backbuff) ? canvas->data() : backbuff->data();
         const size_t n = std::min(src.size(), (size_t)(W * H));
+        updateLut();
+        const uint8_t *b = bayer();
         _mtx.lock();
         for (size_t i = 0; i < n; ++i) {
-            uint8_t r = (uint16_t)src[i].r * _brt / 255;
-            uint8_t g = (uint16_t)src[i].g * _brt / 255;
-            uint8_t b = (uint16_t)src[i].b * _brt / 255;
-            frame[i] = ((uint16_t)(r & 0xF8) << 8) | ((uint16_t)(g & 0xFC) << 3) | (b >> 3);
+            uint8_t d = b[((i / W) & 3) * 4 + ((i % W) & 3)];
+            uint8_t r4 = (uint8_t)((_lut[src[i].r] + d) >> 4);
+            uint8_t g4 = (uint8_t)((_lut[src[i].g] + d) >> 4);
+            uint8_t b4 = (uint8_t)((_lut[src[i].b] + d) >> 4);
+            // нижний порог: ненулевой пиксель не пропадает на малой яркости
+            if (src[i].r && !r4) r4 = 1;
+            if (src[i].g && !g4) g4 = 1;
+            if (src[i].b && !b4) b4 = 1;
+            frame[i] = (uint16_t)((r4 << 12) | (g4 << 7) | (b4 << 1));
         }
         _mtx.unlock();
     }
