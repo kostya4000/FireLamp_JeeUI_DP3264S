@@ -1,6 +1,7 @@
 #include "mqtt_hass.hpp"
 
 #include <cstring>
+#include <cstdio>
 #include <mutex>
 #include <ArduinoJson.h>
 #include "EmbUI.h"
@@ -48,6 +49,16 @@ int _last_fade = -1;
 int _last_wipe = -1;
 int _last_lcurve = -1;
 
+int _last_tc_speed = -1;
+int _last_tc_scale = -1;
+int _last_tc_date_on = -1;
+int _last_tc_style = -1;
+int _last_tc_mon = -1;
+int _last_tc_rgb = -1;
+String _last_tc_fmt;
+bool _tetris_dirty = true;
+uint32_t _last_tetris_read = 0;
+
 struct ModInfo {
     const char* label;
     const char* name;
@@ -76,7 +87,7 @@ static const char* const _luma_names[] = {"binary", "linear", "cie1931", "expone
 
 enum class CmdType : uint8_t {
     none, power, brightness, effect_name, module, eff_next, eff_prev, eff_idx,
-    demo, demo_rnd_order, demo_rnd_ctrls, fade, wipe, lcurve, eff_ctrl
+    demo, demo_rnd_order, demo_rnd_ctrls, fade, wipe, lcurve, eff_ctrl, tetris_cfg
 };
 
 struct PendingCmd {
@@ -84,6 +95,7 @@ struct PendingCmd {
     int32_t val = 0;
     int32_t idx = -1;
     char name[64] = {};
+    char sval[64] = {};
     char action[40] = {};
 };
 
@@ -156,6 +168,64 @@ void _publish_switch(const String& prefix, const String& uid, const char* object
     if (icon) o["ic"] = icon;
     _add_device(o, uid);
     _publish_json(String(MQTT_DISCOVERY_PREFIX) + "/switch/" + uid + "_" + object_id + "/config", doc);
+}
+
+void _publish_number(const String& prefix, const String& uid, const char* object_id, const char* name,
+                     const String& cmd, const String& stat, int min, int max, int step, const char* icon) {
+    JsonDocument doc;
+    JsonObject o = doc.to<JsonObject>();
+    o["~"] = prefix;
+    o["name"] = name;
+    o["uniq_id"] = uid + "_" + object_id;
+    o["avty_t"] = "~pub/online";
+    o["pl_avail"] = PAYLOAD_ONLINE;
+    o["pl_not_avail"] = PAYLOAD_OFFLINE;
+    o["cmd_t"] = cmd;
+    o["stat_t"] = stat;
+    o["min"] = min;
+    o["max"] = max;
+    o["step"] = step;
+    o["mode"] = "slider";
+    if (icon) o["ic"] = icon;
+    _add_device(o, uid);
+    _publish_json(String(MQTT_DISCOVERY_PREFIX) + "/number/" + uid + "_" + object_id + "/config", doc);
+}
+
+void _publish_select(const String& prefix, const String& uid, const char* object_id, const char* name,
+                     const String& cmd, const String& stat, const char* const* options, size_t n, const char* icon) {
+    JsonDocument doc;
+    JsonObject o = doc.to<JsonObject>();
+    o["~"] = prefix;
+    o["name"] = name;
+    o["uniq_id"] = uid + "_" + object_id;
+    o["avty_t"] = "~pub/online";
+    o["pl_avail"] = PAYLOAD_ONLINE;
+    o["pl_not_avail"] = PAYLOAD_OFFLINE;
+    o["cmd_t"] = cmd;
+    o["stat_t"] = stat;
+    JsonArray arr = o["options"].to<JsonArray>();
+    for (size_t i = 0; i < n; ++i) arr.add(options[i]);
+    if (icon) o["ic"] = icon;
+    _add_device(o, uid);
+    _publish_json(String(MQTT_DISCOVERY_PREFIX) + "/select/" + uid + "_" + object_id + "/config", doc);
+}
+
+void _publish_text(const String& prefix, const String& uid, const char* object_id, const char* name,
+                   const String& cmd, const String& stat, size_t maxlen, const char* icon) {
+    JsonDocument doc;
+    JsonObject o = doc.to<JsonObject>();
+    o["~"] = prefix;
+    o["name"] = name;
+    o["uniq_id"] = uid + "_" + object_id;
+    o["avty_t"] = "~pub/online";
+    o["pl_avail"] = PAYLOAD_ONLINE;
+    o["pl_not_avail"] = PAYLOAD_OFFLINE;
+    o["cmd_t"] = cmd;
+    o["stat_t"] = stat;
+    o["max"] = maxlen;
+    if (icon) o["ic"] = icon;
+    _add_device(o, uid);
+    _publish_json(String(MQTT_DISCOVERY_PREFIX) + "/text/" + uid + "_" + object_id + "/config", doc);
 }
 
 void _publish_discovery() {
@@ -280,6 +350,98 @@ void _publish_discovery() {
                     "~set/swFade", "~pub/fade", "mdi:transition");
     _publish_switch(prefix, uid, "wipe", "Clear screen on effect change",
                     "~set/swWipeScreen", "~pub/wipe", "mdi:monitor-clean");
+
+    // ---- Tetris clock module settings ----
+    _publish_number(prefix, uid, "tetris_speed", "Tetris speed",
+                    "~set/tetris_speed", "~pub/tetris/speed", 1, 10, 1, "mdi:speedometer");
+    _publish_number(prefix, uid, "tetris_scale", "Tetris scale",
+                    "~set/tetris_scale", "~pub/tetris/scale", 0, 8, 1, "mdi:resize");
+
+    static const char* const styles[] = {"numeric", "text", "custom"};
+    _publish_select(prefix, uid, "tetris_date_style", "Tetris date format",
+                    "~set/tetris_date_style", "~pub/tetris/datestyle", styles, 3, "mdi:calendar-text");
+
+    static const char* const months[] = {"short", "full"};
+    _publish_select(prefix, uid, "tetris_date_mon", "Tetris date month",
+                    "~set/tetris_date_mon", "~pub/tetris/datemon", months, 2, "mdi:calendar-month");
+
+    _publish_text(prefix, uid, "tetris_date_fmt", "Tetris date custom format",
+                  "~set/tetris_date_fmt", "~pub/tetris/datefmt", 32, "mdi:format-text");
+
+    // date visibility + color picker
+    {
+        JsonDocument doc;
+        JsonObject o = doc.to<JsonObject>();
+        o["~"] = prefix;
+        o["name"] = "Tetris Date";
+        o["uniq_id"] = uid + "_tetris_date";
+        o["avty_t"] = "~pub/online";
+        o["pl_avail"] = PAYLOAD_ONLINE;
+        o["pl_not_avail"] = PAYLOAD_OFFLINE;
+        o["cmd_t"] = "~set/tetris_date_on";
+        o["stat_t"] = "~pub/tetris/dateon";
+        o["pl_on"] = "1";
+        o["pl_off"] = "0";
+        o["rgb_cmd_t"] = "~set/tetris_date_rgb";
+        o["rgb_stat_t"] = "~pub/tetris/datergb";
+        o["ic"] = "mdi:calendar";
+        _add_device(o, uid);
+        _publish_json(String(MQTT_DISCOVERY_PREFIX) + "/light/" + uid + "_tetris_date/config", doc);
+    }
+}
+
+void _publish_tetris_cfg(bool force) {
+    const uint32_t now = millis();
+    if (!force && !_tetris_dirty && (uint32_t)(now - _last_tetris_read) < 2000) return;
+    _last_tetris_read = now;
+    _tetris_dirty = false;
+
+    JsonDocument doc;
+    embuifs::deserializeFile(doc, T_mod_mgr_cfg);
+    JsonObject cfg = doc[T_tetrisclock];
+    if (cfg.isNull()) return;
+
+    const int speed = cfg["speed"] | 5;
+    const int scale = cfg["scale"] | 0;
+    const int date_on = (cfg["date_on"] | false) ? 1 : 0;
+    const int style = cfg["date_style"] | 0;
+    const int mon = (cfg["date_mon"] | 1) ? 1 : 0;
+    const uint16_t color = cfg["date_color"] | 0xFFFF;
+    const char* fmt = cfg["date_fmt"] | "%d.%m.%Y";
+
+    if (force || speed != _last_tc_speed) {
+        embui.publish("pub/tetris/speed", speed, true);
+        _last_tc_speed = speed;
+    }
+    if (force || scale != _last_tc_scale) {
+        embui.publish("pub/tetris/scale", scale, true);
+        _last_tc_scale = scale;
+    }
+    if (force || date_on != _last_tc_date_on) {
+        embui.publish("pub/tetris/dateon", date_on ? "1" : "0", true);
+        _last_tc_date_on = date_on;
+    }
+    if (force || style != _last_tc_style) {
+        const char* s = (style == 1) ? "text" : (style == 2) ? "custom" : "numeric";
+        embui.publish("pub/tetris/datestyle", s, true);
+        _last_tc_style = style;
+    }
+    if (force || mon != _last_tc_mon) {
+        embui.publish("pub/tetris/datemon", mon ? "full" : "short", true);
+        _last_tc_mon = mon;
+    }
+    if (force || (int)color != _last_tc_rgb) {
+        const int r = ((color >> 11) & 0x1F) * 255 / 31;
+        const int g = ((color >> 5) & 0x3F) * 255 / 63;
+        const int b = (color & 0x1F) * 255 / 31;
+        String rgb = String(r) + "," + g + "," + b;
+        embui.publish("pub/tetris/datergb", rgb.c_str(), true);
+        _last_tc_rgb = color;
+    }
+    if (force || _last_tc_fmt != fmt) {
+        embui.publish("pub/tetris/datefmt", fmt, true);
+        _last_tc_fmt = fmt;
+    }
 }
 
 void _pub_bool(bool force, bool v, int& last, const char* topic) {
@@ -347,6 +509,8 @@ void _publish_state(bool force) {
             embui.publish("pub/lcurve", _luma_names[lcurve], true);
         _last_lcurve = lcurve;
     }
+
+    _publish_tetris_cfg(force);
 }
 
 bool _switch_effect_by_name(const char* name) {
@@ -396,6 +560,18 @@ void _queue_cmd(CmdType type, int32_t val = 0, const char* name = nullptr, const
         strlcpy(_cmd.action, action, sizeof(_cmd.action));
     else
         _cmd.action[0] = 0;
+    _cmd.sval[0] = 0;
+    _cmd_ready = true;
+}
+
+void _queue_tetris(const char* key, const char* value) {
+    std::lock_guard<std::mutex> lock(_cmd_mtx);
+    _cmd.type = CmdType::tetris_cfg;
+    _cmd.val = 0;
+    _cmd.idx = -1;
+    strlcpy(_cmd.name, key, sizeof(_cmd.name));
+    strlcpy(_cmd.sval, value ? value : "", sizeof(_cmd.sval));
+    strlcpy(_cmd.action, key, sizeof(_cmd.action));
     _cmd_ready = true;
 }
 
@@ -460,6 +636,57 @@ void _mqtt_on_message(char* topic, char* payload, AsyncMqttClientMessageProperti
         }
         if (c >= 0 && c < (int)(sizeof(_luma_names)/sizeof(_luma_names[0])))
             _queue_cmd(CmdType::lcurve, c, nullptr, act.c_str());
+    } else if (act == "tetris_speed") {
+        if (v.is<int>()) {
+            String s(constrain(v.as<int>(), 1, 10));
+            _queue_tetris("speed", s.c_str());
+        }
+    } else if (act == "tetris_scale") {
+        if (v.is<int>()) {
+            String s(constrain(v.as<int>(), 0, 8));
+            _queue_tetris("scale", s.c_str());
+        }
+    } else if (act == "tetris_date_on") {
+        if (_as_bool(v, on)) _queue_tetris("date_on", on ? "1" : "0");
+    } else if (act == "tetris_date_style") {
+        int c = -1;
+        if (v.is<int>()) {
+            c = v.as<int>();
+        } else if (v.is<const char*>()) {
+            const char* s = v.as<const char*>();
+            if (!strcmp(s, "numeric")) c = 0;
+            else if (!strcmp(s, "text")) c = 1;
+            else if (!strcmp(s, "custom")) c = 2;
+        }
+        if (c >= 0 && c <= 2) {
+            String s(c);
+            _queue_tetris("date_style", s.c_str());
+        }
+    } else if (act == "tetris_date_fmt") {
+        String s;
+        if (v.is<const char*>()) s = v.as<const char*>();
+        else if (v.is<int>()) s = String(v.as<int>());
+        if (s.length()) _queue_tetris("date_fmt", s.c_str());
+    } else if (act == "tetris_date_mon") {
+        int c = -1;
+        if (v.is<int>()) {
+            c = v.as<int>() ? 1 : 0;
+        } else if (v.is<const char*>()) {
+            const char* s = v.as<const char*>();
+            if (!strcmp(s, "full")) c = 1;
+            else if (!strcmp(s, "short")) c = 0;
+        }
+        if (c >= 0) _queue_tetris("date_mon", c ? "1" : "0");
+    } else if (act == "tetris_date_rgb") {
+        int r, g, b;
+        if (v.is<const char*>() && sscanf(v.as<const char*>(), "%d,%d,%d", &r, &g, &b) == 3) {
+            r = constrain(r, 0, 255);
+            g = constrain(g, 0, 255);
+            b = constrain(b, 0, 255);
+            uint16_t c = ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3);
+            String s(c);
+            _queue_tetris("date_color", s.c_str());
+        }
     } else if (act.startsWith("eff_control_")) {
         if (v.is<int>())
             _queue_cmd(CmdType::eff_ctrl, v.as<int>(), nullptr, act.c_str(), atoi(act.c_str() + 12));
@@ -481,6 +708,28 @@ void _hook_client() {
     embui.mqttClient->onMessage(_mqtt_on_message);
     _hooked_client = embui.mqttClient.get();
     LOGD(T_Main, println, "MQTT: raw command handler attached");
+}
+
+void _tetris_set(const char* key, const char* value) {
+    JsonDocument doc;
+    embuifs::deserializeFile(doc, T_mod_mgr_cfg);
+    if (doc.isNull()) doc.to<JsonObject>();
+    JsonObject cfg = doc[T_tetrisclock].is<JsonObject>()
+                         ? doc[T_tetrisclock].as<JsonObject>()
+                         : doc[T_tetrisclock].to<JsonObject>();
+
+    if (!strcmp(key, "date_fmt"))
+        cfg[key] = value;
+    else
+        cfg[key] = atoi(value);
+
+    embuifs::serialize2file(doc, T_mod_mgr_cfg);
+
+    // apply live only if the module is running; setConfig() would spawn a stopped module
+    if (zookeeper.getModuleStatus(T_tetrisclock))
+        zookeeper.setConfig(T_tetrisclock, cfg);
+
+    _tetris_dirty = true;
 }
 
 void _process_pending() {
@@ -531,6 +780,9 @@ void _process_pending() {
         case CmdType::eff_ctrl:
             if (cmd.idx >= 0)
                 myLamp.effwrkr.setControlValue(cmd.idx, cmd.val);
+            break;
+        case CmdType::tetris_cfg:
+            _tetris_set(cmd.name, cmd.sval);
             break;
         case CmdType::eff_next:
             myLamp.switcheffectStep(1);
