@@ -40,6 +40,33 @@ int _last_pwr = -1;
 int _last_bri = -1;
 int _last_eff = -1;
 int _last_tetris = -1;
+int _last_bri_scale = -1;
+int _last_demo = -1;
+int _last_demo_rnd_order = -1;
+int _last_demo_rnd_ctrls = -1;
+int _last_fade = -1;
+int _last_wipe = -1;
+int _last_lcurve = -1;
+
+struct ModInfo {
+    const char* label;
+    const char* name;
+    const char* icon;
+};
+
+static const ModInfo _mods[] = {
+    {T_clock,       "Clock",        "mdi:clock-outline"},
+    {T_tetrisclock, "Tetris Time",  "mdi:clock-digital"},
+    {T_alrmclock,   "Alarm Clock",  "mdi:alarm"},
+    {T_txtscroll,   "Text Layer",   "mdi:text"},
+    {T_omnicron,    "OmniCron",     "mdi:calendar-clock"},
+    {T_weather,     "Weather",      "mdi:weather-partly-cloudy"},
+    {T_narodmon,    "NarodMon",     "mdi:cloud"},
+    {T_sensors,     "Sensors",      "mdi:thermometer"},
+};
+static int _last_mod[sizeof(_mods)/sizeof(_mods[0])];
+
+static const char* const _luma_names[] = {"binary", "linear", "cie1931", "exponent", "sine", "square"};
 
 // ---------------------------------------------------------------------------
 // Pending commands: EmbUI's MQTT parser only accepts JSON objects with a
@@ -47,11 +74,15 @@ int _last_tetris = -1;
 // executed from the main loop task.
 // ---------------------------------------------------------------------------
 
-enum class CmdType : uint8_t { none, power, brightness, effect_name, tetris, eff_next, eff_prev, eff_idx };
+enum class CmdType : uint8_t {
+    none, power, brightness, effect_name, module, eff_next, eff_prev, eff_idx,
+    demo, demo_rnd_order, demo_rnd_ctrls, fade, wipe, lcurve, eff_ctrl
+};
 
 struct PendingCmd {
     CmdType type = CmdType::none;
     int32_t val = 0;
+    int32_t idx = -1;
     char name[64] = {};
     char action[40] = {};
 };
@@ -108,6 +139,25 @@ void _add_device(JsonObject o, const String& uid) {
     dev["cu"] = String("http://") + embui.hostname();
 }
 
+void _publish_switch(const String& prefix, const String& uid, const char* object_id,
+                     const char* name, const String& cmd, const String& stat, const char* icon) {
+    JsonDocument doc;
+    JsonObject o = doc.to<JsonObject>();
+    o["~"] = prefix;
+    o["name"] = name;
+    o["uniq_id"] = uid + "_" + object_id;
+    o["avty_t"] = "~pub/online";
+    o["pl_avail"] = PAYLOAD_ONLINE;
+    o["pl_not_avail"] = PAYLOAD_OFFLINE;
+    o["cmd_t"] = cmd;
+    o["stat_t"] = stat;
+    o["pl_on"] = "1";
+    o["pl_off"] = "0";
+    if (icon) o["ic"] = icon;
+    _add_device(o, uid);
+    _publish_json(String(MQTT_DISCOVERY_PREFIX) + "/switch/" + uid + "_" + object_id + "/config", doc);
+}
+
 void _publish_discovery() {
     if (!embui.mqttAvailable()) return;
 
@@ -130,7 +180,7 @@ void _publish_discovery() {
         o["pl_off"] = "0";
         o["bri_cmd_t"] = "~set/dev_brightness";
         o["bri_stat_t"] = "~pub/bright";
-        o["bri_scl"] = 255;
+        o["bri_scl"] = myLamp.getBrightnessScale();
 
         JsonArray effects = o["effect_list"].to<JsonArray>();
         for (auto const& i : myLamp.effwrkr.getEffectsList())
@@ -187,9 +237,67 @@ void _publish_discovery() {
         if (options.size())
             _publish_json(String(MQTT_DISCOVERY_PREFIX) + "/select/" + uid + "_effect/config", doc);
     }
+
+    // ---- luma curve select ----
+    {
+        JsonDocument doc;
+        JsonObject o = doc.to<JsonObject>();
+        o["~"] = prefix;
+        o["name"] = "Luma curve";
+        o["uniq_id"] = uid + "_lcurve";
+        o["avty_t"] = "~pub/online";
+        o["pl_avail"] = PAYLOAD_ONLINE;
+        o["pl_not_avail"] = PAYLOAD_OFFLINE;
+        o["cmd_t"] = "~set/select_lcurve";
+        o["stat_t"] = "~pub/lcurve";
+        o["ic"] = "mdi:chart-curve";
+
+        JsonArray options = o["options"].to<JsonArray>();
+        for (auto const& n : _luma_names)
+            options.add(n);
+
+        _add_device(o, uid);
+        _publish_json(String(MQTT_DISCOVERY_PREFIX) + "/select/" + uid + "_lcurve/config", doc);
+    }
+
+    // ---- module switches (Tetris clock has its own switch above) ----
+    for (auto const& m : _mods) {
+        if (!strcmp(m.label, T_tetrisclock)) continue;
+        String cmd = String("~set/set_modstate_") + m.label;
+        String stat = String("~pub/mod/") + m.label;
+        String obj = String("mod_") + m.label;
+        _publish_switch(prefix, uid, obj.c_str(), m.name, cmd, stat, m.icon);
+    }
+
+    // ---- demo / effect transition switches ----
+    _publish_switch(prefix, uid, "demo", "Demo mode",
+                    "~set/demoOn", "~pub/demo", "mdi:play-box-multiple");
+    _publish_switch(prefix, uid, "demo_rnd_order", "Demo random order",
+                    "~set/demoRndOrder", "~pub/demo/rndorder", "mdi:shuffle-variant");
+    _publish_switch(prefix, uid, "demo_rnd_ctrls", "Demo random controls",
+                    "~set/demoRndCtrls", "~pub/demo/rndctrls", "mdi:dice-multiple");
+    _publish_switch(prefix, uid, "fade", "Fade effects",
+                    "~set/swFade", "~pub/fade", "mdi:transition");
+    _publish_switch(prefix, uid, "wipe", "Clear screen on effect change",
+                    "~set/swWipeScreen", "~pub/wipe", "mdi:monitor-clean");
+}
+
+void _pub_bool(bool force, bool v, int& last, const char* topic) {
+    if (force || (int)v != last) {
+        embui.publish(topic, v ? "1" : "0", true);
+        last = v;
+    }
 }
 
 void _publish_state(bool force) {
+    const int bri_scale = myLamp.getBrightnessScale();
+    if (bri_scale != _last_bri_scale) {
+        _last_bri_scale = bri_scale;
+        // brightness_scale changed -> refresh discovery so HA uses the same gradation
+        _publish_discovery();
+        force = true;
+    }
+
     const bool pwr = myLamp.getPwr();
     const int bri = myLamp.getBrightness();
     const int eff = static_cast<int>(myLamp.effwrkr.getCurrentEffectNumber());
@@ -214,6 +322,30 @@ void _publish_state(bool force) {
     if (force || tetris != _last_tetris) {
         embui.publish(MQTT_TETRIS, tetris ? "1" : "0", true);
         _last_tetris = tetris;
+    }
+
+    // other modules (Tetris clock is published separately above)
+    for (size_t i = 0; i < sizeof(_mods)/sizeof(_mods[0]); ++i) {
+        if (!strcmp(_mods[i].label, T_tetrisclock)) continue;
+        const int st = zookeeper.getModuleStatus(_mods[i].label) ? 1 : 0;
+        if (force || st != _last_mod[i]) {
+            String topic = String("pub/mod/") + _mods[i].label;
+            embui.publish(topic.c_str(), st ? "1" : "0", true);
+            _last_mod[i] = st;
+        }
+    }
+
+    _pub_bool(force, myLamp.getDemoMode(), _last_demo, "pub/demo");
+    _pub_bool(force, myLamp.getDemoRndSwitch(), _last_demo_rnd_order, "pub/demo/rndorder");
+    _pub_bool(force, myLamp.getDemoRndEffControls(), _last_demo_rnd_ctrls, "pub/demo/rndctrls");
+    _pub_bool(force, myLamp.getFaderFlag(), _last_fade, "pub/fade");
+    _pub_bool(force, myLamp.getClearingFlag(), _last_wipe, "pub/wipe");
+
+    const int lcurve = static_cast<int>(myLamp.getLumaCurve());
+    if (force || lcurve != _last_lcurve) {
+        if (lcurve >= 0 && lcurve < (int)(sizeof(_luma_names)/sizeof(_luma_names[0])))
+            embui.publish("pub/lcurve", _luma_names[lcurve], true);
+        _last_lcurve = lcurve;
     }
 }
 
@@ -251,10 +383,11 @@ bool _as_bool(const JsonVariantConst& v, bool& out) {
     return false;
 }
 
-void _queue_cmd(CmdType type, int32_t val = 0, const char* name = nullptr, const char* action = nullptr) {
+void _queue_cmd(CmdType type, int32_t val = 0, const char* name = nullptr, const char* action = nullptr, int32_t idx = -1) {
     std::lock_guard<std::mutex> lock(_cmd_mtx);
     _cmd.type = type;
     _cmd.val = val;
+    _cmd.idx = idx;
     if (name)
         strlcpy(_cmd.name, name, sizeof(_cmd.name));
     else
@@ -293,19 +426,43 @@ void _mqtt_on_message(char* topic, char* payload, AsyncMqttClientMessageProperti
     }
     JsonVariantConst v = doc.as<JsonVariantConst>();
 
+    bool on;
     if (act == "dev_pwrswitch") {
-        bool on;
         if (_as_bool(v, on)) _queue_cmd(CmdType::power, on ? 1 : 0, nullptr, act.c_str());
     } else if (act == "dev_brightness") {
-        if (v.is<int>())
-            _queue_cmd(CmdType::brightness, constrain(v.as<int>(), 0, 255), nullptr, act.c_str());
-        else if (v.is<const char*>())
-            _queue_cmd(CmdType::brightness, constrain(atoi(v.as<const char*>()), 0, 255), nullptr, act.c_str());
+        int b = -1;
+        if (v.is<int>()) b = v.as<int>();
+        else if (v.is<const char*>()) b = atoi(v.as<const char*>());
+        if (b >= 0) _queue_cmd(CmdType::brightness,
+                               constrain(b, 0, (int)myLamp.getBrightnessScale()), nullptr, act.c_str());
     } else if (act == "eff_set_name") {
         if (v.is<const char*>()) _queue_cmd(CmdType::effect_name, 0, v.as<const char*>(), act.c_str());
-    } else if (act == "set_modstate_tetrisclock") {
-        bool on;
-        if (_as_bool(v, on)) _queue_cmd(CmdType::tetris, on ? 1 : 0, nullptr, act.c_str());
+    } else if (act.startsWith("set_modstate_")) {
+        if (_as_bool(v, on)) _queue_cmd(CmdType::module, on ? 1 : 0, act.c_str() + 13, act.c_str());
+    } else if (act == "demoOn") {
+        if (_as_bool(v, on)) _queue_cmd(CmdType::demo, on ? 1 : 0, nullptr, act.c_str());
+    } else if (act == "demoRndOrder") {
+        if (_as_bool(v, on)) _queue_cmd(CmdType::demo_rnd_order, on ? 1 : 0, nullptr, act.c_str());
+    } else if (act == "demoRndCtrls") {
+        if (_as_bool(v, on)) _queue_cmd(CmdType::demo_rnd_ctrls, on ? 1 : 0, nullptr, act.c_str());
+    } else if (act == "swFade") {
+        if (_as_bool(v, on)) _queue_cmd(CmdType::fade, on ? 1 : 0, nullptr, act.c_str());
+    } else if (act == "swWipeScreen") {
+        if (_as_bool(v, on)) _queue_cmd(CmdType::wipe, on ? 1 : 0, nullptr, act.c_str());
+    } else if (act == "select_lcurve" || act == "dev_lcurve") {
+        int c = -1;
+        if (v.is<int>()) {
+            c = v.as<int>();
+        } else if (v.is<const char*>()) {
+            const char* n = v.as<const char*>();
+            for (size_t k = 0; k < sizeof(_luma_names)/sizeof(_luma_names[0]); ++k)
+                if (!strcmp(n, _luma_names[k])) { c = k; break; }
+        }
+        if (c >= 0 && c < (int)(sizeof(_luma_names)/sizeof(_luma_names[0])))
+            _queue_cmd(CmdType::lcurve, c, nullptr, act.c_str());
+    } else if (act.startsWith("eff_control_")) {
+        if (v.is<int>())
+            _queue_cmd(CmdType::eff_ctrl, v.as<int>(), nullptr, act.c_str(), atoi(act.c_str() + 12));
     } else if (act == "eff_sw_next") {
         _queue_cmd(CmdType::eff_next, 0, nullptr, act.c_str());
     } else if (act == "eff_sw_prev") {
@@ -347,8 +504,33 @@ void _process_pending() {
         case CmdType::effect_name:
             _switch_effect_by_name(cmd.name);
             break;
-        case CmdType::tetris:
-            cmd.val ? zookeeper.start(T_tetrisclock) : zookeeper.stop(T_tetrisclock);
+        case CmdType::module:
+            cmd.val ? zookeeper.start(cmd.name) : zookeeper.stop(cmd.name);
+            break;
+        case CmdType::demo:
+            myLamp.setDemoMode(cmd.val != 0);
+            break;
+        case CmdType::demo_rnd_order:
+            myLamp.setDemoRndSwitch(cmd.val != 0);
+            break;
+        case CmdType::demo_rnd_ctrls:
+            myLamp.setDemoRndEffControls(cmd.val != 0);
+            break;
+        case CmdType::fade:
+            myLamp.setFaderFlag(cmd.val != 0);
+            break;
+        case CmdType::wipe:
+            myLamp.setClearingFlag(cmd.val != 0);
+            break;
+        case CmdType::lcurve: {
+            luma::curve c = static_cast<luma::curve>(cmd.val);
+            myLamp.setLumaCurve(c);
+            myLamp.effwrkr.setLumaCurve(c);
+            break;
+        }
+        case CmdType::eff_ctrl:
+            if (cmd.idx >= 0)
+                myLamp.effwrkr.setControlValue(cmd.idx, cmd.val);
             break;
         case CmdType::eff_next:
             myLamp.switcheffectStep(1);
@@ -391,6 +573,7 @@ void mqtt_hass_loop() {
         _connected = true;
         LOGI(T_Main, println, "MQTT: connected, publishing Home Assistant discovery");
         embui.publish(MQTT_ONLINE, PAYLOAD_ONLINE, true);
+        _last_bri_scale = myLamp.getBrightnessScale();
         _publish_discovery();
         _publish_state(true);
         _last_check = millis();

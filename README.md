@@ -41,11 +41,16 @@ __[CHANGELOG](/CHANGELOG.md)__ | [![PlatformIO CI](https://github.com/vortigont/
     появляется как устройство с сущностями `light` (вкл/выкл, яркость,
     выбор эффекта), `switch` (модуль «Часы Тетрис») и `select`
     (эффект по названию);
+  - яркость в HA масштабируется под шкалу прошивки (`brightness_scale` =
+    текущий `Brightness Scale`, по умолчанию 0–20);
   - публикуется реальное состояние: `pub/pwr`, `pub/bright`, `pub/eff`,
-    `pub/eff_name`, `pub/tetris`;
+    `pub/effname`, `pub/tetris`, `pub/mod/*`, `pub/demo*`, `pub/fade`,
+    `pub/wipe`, `pub/lcurve`;
   - доступность через retained `pub/online` + Last Will (`online`/`offline`);
   - переключение эффекта по имени: действие `eff_set_name`
-    (payload — JSON-строка с названием эффекта).
+    (payload — название эффекта);
+  - переключатели всех модулей, демо-режима (случайный порядок/контролы),
+    плавного перехода, очистки экрана и выбор кривой яркости (luma curve).
 
 - Изменения, относящиеся к самой панели и драйверу (бэкенд LedFB, DP3264S,
   производительность, ограничения) описаны в
