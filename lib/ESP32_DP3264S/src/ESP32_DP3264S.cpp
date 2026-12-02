@@ -94,8 +94,8 @@ void ESP32_DP3264S::sendFramePrefix() {
 }
 
 void ESP32_DP3264S::sendBit(uint32_t dataMask) {
-    SET(dataMask);
-    SET(M_CLK);
+    // данные и CLK поднимаем одной записью: экономит ~60 нс на бит
+    GPIO.out_w1ts = dataMask | M_CLK;
     __asm__ volatile("nop;nop;nop;nop;");
     CLR(RGB_MASK | M_CLK);
     BIT_DELAY();

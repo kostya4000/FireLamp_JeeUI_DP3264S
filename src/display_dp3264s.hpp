@@ -36,7 +36,7 @@ class DP3264S_DisplayEngine : public DisplayEngine<CRGB> {
             memcpy(e->panel.getBuffer(), e->frame, sizeof(e->frame));
             e->_mtx.unlock();
             e->panel.show();
-            vTaskDelay(1);               // отдать тик задачам WiFi/системы
+            vTaskDelay(1);               // обязательно: иначе idle/WiFi голодают и UI виснет
         }
     }
 
