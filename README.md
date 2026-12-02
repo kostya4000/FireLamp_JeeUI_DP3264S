@@ -7,6 +7,7 @@ __[CHANGELOG](/CHANGELOG.md)__ | [![PlatformIO CI](https://github.com/vortigont/
 > Этот репозиторий адаптирован под панель P2.5 128×64 на драйвере DP3264S
 > (ESP32-S3-N16R8, bit-bang, ~45 fps). Все изменения, настройки, сборка и
 > ограничения описаны в **[README_DP3264S.md](README_DP3264S.md)**.
+
 Информер, лампа, гирлянда с поддержкой светодиодных матриц/лент ws2812 и HUB75 RGB панелей.
 
 Канал в Telegram для общения пользователей прошивки - [LampDevs](https://t.me/LampDevs)
