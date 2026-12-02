@@ -66,7 +66,12 @@ void ESP32_DP3264S::begin() {
         PIN_R0, PIN_G0, PIN_B0, PIN_R1, PIN_G1, PIN_B1,
         PIN_CLK, PIN_LAT, PIN_OE, PIN_A, PIN_B, PIN_C, PIN_D
     };
+    // OE активен высоким уровнем: сначала гасим панель, чтобы не было
+    // случайных вспышек при инициализации, затем настраиваем остальные линии.
+    pinMode(PIN_OE, OUTPUT);
+    digitalWrite(PIN_OE, HIGH);
     for (int p : pins) {
+        if (p == PIN_OE) continue;
         pinMode(p, OUTPUT);
         digitalWrite(p, LOW);
     }
