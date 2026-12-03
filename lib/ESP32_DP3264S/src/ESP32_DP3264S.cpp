@@ -44,6 +44,12 @@ static const uint16_t kRegs[13] = {
 #define SET(m) (GPIO.out_w1ts = (m))
 #define CLR(m) (GPIO.out_w1tc = (m))
 
+// Diagnostic: extra delay after CLK low, in busy-loop iterations.
+// 0 = normal speed. Used to check whether marginal 3.3V signals cause artifacts.
+#ifndef DP3264S_SLOW_CLK
+#define DP3264S_SLOW_CLK 0
+#endif
+
 // Задержка на бит. При 240 МГц 8 nop ≈ 33 нс; подобрать при необходимости.
 #define BIT_DELAY() __asm__ volatile("")
 
@@ -117,6 +123,9 @@ IRAM_ATTR void ESP32_DP3264S::sendBit(uint32_t dataMask) {
     GPIO.out_w1ts = dataMask | M_CLK;
     __asm__ volatile("nop;nop;nop;nop;");
     CLR(RGB_MASK | M_CLK);
+#if DP3264S_SLOW_CLK > 0
+    for (volatile int i = 0; i < DP3264S_SLOW_CLK; ++i) { __asm__ volatile("nop"); }
+#endif
     BIT_DELAY();
 }
 
