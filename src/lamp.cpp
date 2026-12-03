@@ -90,6 +90,15 @@ void Lamp::lamp_init(){
     LOGW(T_lamp, printf, "Err opening NVS handle: %s\n", esp_err_to_name(err));
   }
 
+  // One-time migration: enable state restore and power-on with the last effect.
+  // reserved6 is used as a "migration applied" marker.
+  if (!opts.flag.reserved6) {
+    opts.flag.restoreState = true;
+    opts.flag.pwrState = true;
+    opts.flag.reserved6 = true;
+    save_flags();
+  }
+
   _brightness(0, true);          // начинаем с полностью потушенного дисплея 0-й яркости
 
   // load effect's index
