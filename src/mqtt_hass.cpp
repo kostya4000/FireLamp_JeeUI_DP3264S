@@ -805,6 +805,40 @@ void _process_pending() {
 } // namespace
 
 
+// Build Rect MQTT settings page without exposing the stored password.
+void _page_settings_mqtt_masked(Interface* interf) {
+    if (!interf) return;
+
+    interf->json_frame_interface();
+    interf->json_section_uidata();
+    interf->uidata_pick("sys.settings.mqtt");
+    interf->json_section_end();
+
+    interf->json_section_content();
+    interf->constant(P_MQTTTopic, embui.mqttPrefix().c_str());
+    interf->json_section_end();
+
+    interf->json_section_begin(P_value);
+    interf->value(V_mqtt_enable, embui.getConfig()[V_mqtt_enable]);
+    interf->value(V_mqtt_host, embui.getConfig()[V_mqtt_host]);
+    interf->value(V_mqtt_port, embui.getConfig()[V_mqtt_port].as<int>());
+    interf->value(V_mqtt_user, embui.getConfig()[V_mqtt_user].as<const char*>());
+    // never send the stored password to the browser; empty means "keep current"
+    interf->value(V_mqtt_pass, "");
+    interf->value(V_mqtt_topic, embui.getConfig()[V_mqtt_topic].as<const char*>());
+    int ka = embui.getConfig()[V_mqtt_ka];
+    if (!ka) ka = 30;
+    interf->value(V_mqtt_ka, ka);
+    interf->json_frame_flush();
+}
+
+void _sys_page_safe(Interface* interf, JsonVariantConst data, const char* action) {
+    if (data.as<int>() == static_cast<int>(basicui::page::mqtt))
+        _page_settings_mqtt_masked(interf);
+    else
+        basicui::show_uipage(interf, data, action);
+}
+
 // EmbUI bug workaround: after a successful connect its reconnect task pointer
 // becomes null, and mqttStop() dereferences it -> crash/reboot. Save config
 // first and revive the task before stopping, so mqttStop() is safe.
@@ -875,6 +909,8 @@ void _mqtt_settings_safe(Interface* interf, JsonVariantConst data, const char* a
 }
 
 void mqtt_hass_setup() {
+    embui.action.replace("sys_page",
+        [](Interface *interf, JsonVariantConst data, const char *action) { _sys_page_safe(interf, data, action); });
     embui.action.replace("sys_ntwrk_mqtt",
         [](Interface *interf, JsonVariantConst data, const char *action) { _mqtt_settings_safe(interf, data, action); });
     embui.action.add(A_eff_set_name,

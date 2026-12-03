@@ -78,6 +78,8 @@ __[CHANGELOG](/CHANGELOG.md)__ | [![PlatformIO CI](https://github.com/vortigont/
   - публикуется реальное состояние: `pub/pwr`, `pub/bright`, `pub/eff`,
     `pub/effname`, `pub/tetris`, `pub/mod/*`, `pub/demo*`, `pub/fade`,
     `pub/wipe`, `pub/lcurve`;
+  - пароль MQTT не передаётся в браузер: поле отображается как `password`,
+    пустое поле сохраняет текущий пароль;
   - выключение MQTT из веб-панели сохраняет настройку и **не перезагружает**
     контроллер (обход бага EmbUI с обнулённым reconnect-таском);
   - доступность через retained `pub/online` + Last Will (`online`/`offline`);
