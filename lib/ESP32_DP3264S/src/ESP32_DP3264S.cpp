@@ -112,7 +112,7 @@ void ESP32_DP3264S::sendFramePrefix() {
     if (configIndex >= 13) configIndex = 0;
 }
 
-void ESP32_DP3264S::sendBit(uint32_t dataMask) {
+IRAM_ATTR void ESP32_DP3264S::sendBit(uint32_t dataMask) {
     // данные и CLK поднимаем одной записью: экономит ~60 нс на бит
     GPIO.out_w1ts = dataMask | M_CLK;
     __asm__ volatile("nop;nop;nop;nop;");
@@ -120,7 +120,7 @@ void ESP32_DP3264S::sendBit(uint32_t dataMask) {
     BIT_DELAY();
 }
 
-void ESP32_DP3264S::sendClocks(uint16_t n) {
+IRAM_ATTR void ESP32_DP3264S::sendClocks(uint16_t n) {
     CLR(RGB_MASK | M_CLK);
     while (n--) {
         SET(M_CLK);
@@ -160,12 +160,12 @@ void ESP32_DP3264S::sendToAllRGB(uint16_t data, uint16_t latches) {
     CLR(RGB_MASK);
 }
 
-void ESP32_DP3264S::setMux(uint8_t row) {
+IRAM_ATTR void ESP32_DP3264S::setMux(uint8_t row) {
     GPIO.out_w1ts = MUX_ON[row & 0x0F];
     GPIO.out_w1tc = MUX_OFF[row & 0x0F];
 }
 
-void ESP32_DP3264S::sendPixel(const uint32_t bits[16], bool latch) {
+IRAM_ATTR void ESP32_DP3264S::sendPixel(const uint32_t bits[16], bool latch) {
     for (uint8_t i = 0; i < 16; i++) {
         if (latch && i == 15) SET(M_LAT);
         sendBit(bits[i]);
