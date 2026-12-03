@@ -21,6 +21,7 @@ class MqttSensorsModule : public GenericModule {
         String topic;
         String label;
         String unit;
+        uint8_t icon{0};
         uint8_t dec{1};
         String value;
         bool has_value{false};

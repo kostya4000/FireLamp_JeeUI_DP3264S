@@ -20,6 +20,32 @@ constexpr const char* K_FONT    = "font";
 constexpr const char* K_COLOR   = "color";
 constexpr const char* K_ALPHA   = "alpha";
 
+// 8x8 monochrome icons. Index 0 means "no icon".
+constexpr uint8_t ICONS[][8] = {
+    {0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00}, // 0 none
+    {0x18,0x3C,0x7E,0xFF,0xE7,0xE7,0xFF,0x00}, // 1 house
+    {0x6C,0x6C,0xFE,0xFE,0xFE,0xFE,0xFE,0x00}, // 2 street/buildings
+    {0x18,0x18,0x18,0x18,0x3C,0x7E,0x7E,0x3C}, // 3 thermometer
+    {0x18,0x3C,0x7E,0x7E,0xFF,0xFF,0x7E,0x3C}, // 4 fire
+    {0x18,0x3C,0x7E,0xFF,0xFF,0x7E,0x3C,0x18}, // 5 drop / humidity
+    {0x18,0x5A,0x3C,0xFF,0xFF,0x3C,0x5A,0x18}, // 6 sun
+    {0x00,0x3C,0x7E,0xFF,0xFF,0x7E,0x00,0x00}, // 7 cloud
+    {0x00,0x66,0xFF,0x00,0xFF,0x66,0x00,0x00}, // 8 wind
+    {0x3C,0x7E,0xDB,0xDB,0xFF,0x7E,0x3C,0x00}, // 9 pressure
+    {0x00,0x7E,0x42,0x5A,0x5A,0x42,0x7E,0x00}, // 10 battery
+    {0x3C,0x42,0x5A,0x52,0x52,0x5A,0x42,0x3C}, // 11 clock
+    {0x24,0x18,0x7E,0xFF,0xFF,0x7E,0x18,0x24}, // 12 snow
+    {0x00,0x3C,0x7E,0x7E,0x3C,0x18,0x08,0x00}, // 13 leaf
+    {0x0C,0x18,0x30,0x7E,0x0C,0x18,0x30,0x00}, // 14 lightning
+    {0x3C,0x7E,0xDB,0xFF,0x7E,0x3C,0x18,0x00}, // 15 bulb / light
+    {0x00,0x7E,0x00,0x3C,0x00,0x18,0x00,0x00}, // 16 wifi
+    {0x00,0x3C,0x7E,0xFF,0x00,0x24,0x24,0x00}, // 17 rain
+    {0x3C,0x7E,0xFF,0xFF,0x00,0x24,0x24,0x00}, // 18 co2 / air
+    {0x7E,0x42,0x5A,0x5A,0x5A,0x42,0x7E,0x00}, // 19 door
+    {0x18,0x18,0x3C,0x18,0x7E,0x18,0x24,0x42}, // 20 person
+};
+constexpr size_t ICON_COUNT = sizeof(ICONS) / sizeof(ICONS[0]);
+
 String _key(const char* prefix, size_t idx) {
     String k(prefix);
     k += idx;
@@ -91,6 +117,8 @@ void MqttSensorsModule::load_cfg(JsonVariantConst cfg) {
             _s[i].topic = topic ? topic : "";
             _s[i].label = label ? label : "";
             _s[i].unit  = unit ? unit : "";
+            _s[i].icon  = cfg[_key("icon", i).c_str()] | 0;
+            if (_s[i].icon >= ICON_COUNT) _s[i].icon = 0;
             _s[i].dec   = cfg[_key("dec", i).c_str()] | 1;
             if (_s[i].dec > 3) _s[i].dec = 3;
             _s[i].value = "";
@@ -118,6 +146,7 @@ void MqttSensorsModule::generate_cfg(JsonVariant cfg) const {
         cfg[_key("topic", i).c_str()] = _s[i].topic;
         cfg[_key("label", i).c_str()] = _s[i].label;
         cfg[_key("unit", i).c_str()] = _s[i].unit;
+        cfg[_key("icon", i).c_str()] = _s[i].icon;
         cfg[_key("dec", i).c_str()] = _s[i].dec;
     }
 }
@@ -199,12 +228,16 @@ void MqttSensorsModule::_draw(LedFB_GFX* gfx) {
         if (_has_non_ascii(line) && !(fi == 0 || fi == 1 || fi == 2 || fi == 20))
             fi = 0;
 
+        const bool has_icon = _s[i].icon > 0 && _s[i].icon < ICON_COUNT;
+
         _mask->fillScreen(0);
         _mask->setFont(fonts[fi]);
-        _mask->setCursor(0, _line_h - 1);
+        _mask->setCursor(has_icon ? 10 : 0, _line_h - 1);
         _mask->print(line);
 
-        gfx->drawBitmap_bgfade(_x, _y + (int16_t)i * _line_h,
-                               _mask->getFramebuffer(), 128, _line_h, _color, _alpha);
+        const int16_t line_y = _y + (int16_t)i * _line_h;
+        gfx->drawBitmap_bgfade(_x, line_y, _mask->getFramebuffer(), 128, _line_h, _color, _alpha);
+        if (has_icon)
+            gfx->drawBitmap(_x, line_y + (_line_h - 8) / 2, ICONS[_s[i].icon], 8, 8, _color);
     }
 }
