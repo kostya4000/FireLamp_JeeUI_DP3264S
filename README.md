@@ -44,11 +44,29 @@ __[CHANGELOG](/CHANGELOG.md)__ | [![PlatformIO CI](https://github.com/vortigont/
     🍃 лист, ⚡ молния, 💡 свет, 📶 Wi-Fi, 🌧 дождь, 🌫 воздух/CO₂,
     🚪 дверь, 👤 человек);
   - настройки: позиция X/Y, высота строки, шрифт, цвет, затенение фона;
-  - расположение: **построчно** или **в одну строку**;
+  - расположение: **построчно** или **в одну строку** (галочка
+    «Все датчики в одну строку» запоминается);
   - принимает как простые числа (`21.5`), так и JSON
     (`{"value":21.5}` / `{"state":"on"}`);
   - используется **отдельный MQTT-клиент** для state-топиков, чтобы штатный
-    парсер EmbUI не обрабатывал «чужие» топики.
+    парсер EmbUI не обрабатывал «чужие» топики; статус клиента доступен в
+    `<prefix>pub/sensors/online` (`1`/`0`);
+  - если датчик живёт внутри Home Assistant (ZHA, интеграция и т.п.),
+    опубликуйте его состояние в MQTT автоматизацией:
+    ```yaml
+    alias: Publish temperature to FireLamp
+    trigger:
+      - platform: state
+        entity_id: sensor.living_room_temperature
+    action:
+      - service: mqtt.publish
+        data:
+          topic: firelamp/temp_in
+          payload: "{{ states('sensor.living_room_temperature') }}"
+          retain: true
+    mode: restart
+    ```
+    и укажите `firelamp/temp_in` в настройках датчика.
 
 - **Home Assistant / MQTT**
   - автоматический **MQTT Discovery** при подключении к брокеру: лампа
