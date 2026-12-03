@@ -28,7 +28,7 @@ std::mutex _mtx;
 // truncate/crash on foreign topics. A dedicated client keeps HA state topics
 // completely out of EmbUI's message path.
 std::unique_ptr<AsyncMqttClient> _client;
-String _host, _user, _pass, _client_id;
+String _host, _user, _pass, _client_id, _status_topic;
 uint16_t _port{1883};
 uint32_t _last_try{0};
 bool _connected{false};
@@ -51,6 +51,8 @@ void _subscribe_all() {
 void _on_connect(bool /*sessionPresent*/) {
     _connected = true;
     LOGI(T_Main, println, "MQTT sensors: connected");
+    if (_status_topic.length())
+        _client->publish(_status_topic.c_str(), 0, true, "1", 1);
     _subscribe_all();
 }
 
@@ -69,7 +71,8 @@ void _ensure_client() {
     if (_client) return;
 
     JsonObject cfg = embui.getConfig();
-    if (!(cfg["mqtt_enable"] | false)) return;
+    // EmbUI stores the MQTT enable flag under the key "mqtt_ena"
+    if (!cfg["mqtt_ena"].as<bool>()) return;
 
     const char* host = cfg["mqtt_host"] | "";
     if (!host || !*host) return;
@@ -82,12 +85,14 @@ void _ensure_client() {
     _user = user ? user : "";
     _pass = pass ? pass : "";
     _client_id = String(embui.macid()) + "-sensors";
+    _status_topic = String(embui.mqttPrefix()) + "pub/sensors/online";
 
     _client = std::make_unique<AsyncMqttClient>();
     _client->setClientId(_client_id.c_str());
     _client->setServer(_host.c_str(), _port);
     _client->setCredentials(_user.c_str(), _pass.c_str());
     _client->setKeepAlive(30);
+    _client->setWill(_status_topic.c_str(), 0, true, "0", 1);
     _client->onConnect(_on_connect);
     _client->onDisconnect(_on_disconnect);
     _client->onMessage(_on_message);

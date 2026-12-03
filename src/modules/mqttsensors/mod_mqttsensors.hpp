@@ -30,6 +30,7 @@ class MqttSensorsModule : public GenericModule {
     Sensor _s[NSENS];
 
     int16_t _x{0}, _y{0};
+    uint8_t _layout{0};      // 0 = one sensor per line, 1 = all in one line
     uint8_t _line_h{10};
     uint8_t _font{0};
     uint8_t _alpha{128};
@@ -41,6 +42,9 @@ class MqttSensorsModule : public GenericModule {
     std::mutex _mtx;
 
     void _draw(LedFB_GFX* gfx);
+    void _draw_one_line(LedFB_GFX* gfx);
+    String _sensor_text(size_t idx) const;
+    uint8_t _pick_font(const String& text) const;
     void _register_topics();
     void _on_value(size_t idx, const char* payload, size_t len);
     static void _format_value(String& out, const char* payload, size_t len, uint8_t dec);

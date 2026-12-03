@@ -15,6 +15,7 @@ namespace {
 
 constexpr const char* K_X       = "x";
 constexpr const char* K_Y       = "y";
+constexpr const char* K_LAYOUT  = "one_line";
 constexpr const char* K_LINE_H  = "line_h";
 constexpr const char* K_FONT    = "font";
 constexpr const char* K_COLOR   = "color";
@@ -50,6 +51,19 @@ String _key(const char* prefix, size_t idx) {
     String k(prefix);
     k += idx;
     return k;
+}
+
+int _cfg_int(JsonVariantConst v, int def) {
+    if (v.is<bool>()) return v.as<bool>() ? 1 : 0;
+    if (v.is<int>()) return v.as<int>();
+    if (v.is<const char*>()) {
+        const char* s = v.as<const char*>();
+        if (!s || !*s) return def;
+        if (!strcmp(s, "true") || !strcmp(s, "on")) return 1;
+        if (!strcmp(s, "false") || !strcmp(s, "off")) return 0;
+        return atoi(s);
+    }
+    return def;
 }
 
 bool _has_non_ascii(const String& s) {
@@ -102,27 +116,36 @@ void MqttSensorsModule::load_cfg(JsonVariantConst cfg) {
     {
         std::lock_guard<std::mutex> lock(_mtx);
 
-        _x = cfg[K_X] | 0;
-        _y = cfg[K_Y] | 0;
-        _line_h = cfg[K_LINE_H] | 10;
+        _x = _cfg_int(cfg[K_X], 0);
+        _y = _cfg_int(cfg[K_Y], 0);
+        // "layout" is the old key; also accept it for migration
+        _layout = _cfg_int(cfg[K_LAYOUT], _cfg_int(cfg["layout"], 0));
+        if (_layout > 1) _layout = 0;
+        _line_h = _cfg_int(cfg[K_LINE_H], 10);
         if (_line_h < 6) _line_h = 6;
-        _font = cfg[K_FONT] | 0;
-        _color = cfg[K_COLOR] | 0xFFFF;
-        _alpha = cfg[K_ALPHA] | 128;
+        _font = _cfg_int(cfg[K_FONT], 0);
+        _color = _cfg_int(cfg[K_COLOR], 0xFFFF);
+        _alpha = _cfg_int(cfg[K_ALPHA], 128);
 
         for (size_t i = 0; i < NSENS; ++i) {
             const char* topic = cfg[_key("topic", i).c_str()].as<const char*>();
             const char* label = cfg[_key("label", i).c_str()].as<const char*>();
             const char* unit  = cfg[_key("unit", i).c_str()].as<const char*>();
-            _s[i].topic = topic ? topic : "";
+            const String new_topic = topic ? topic : "";
+
+            // keep the last received value if the topic is unchanged
+            if (new_topic != _s[i].topic) {
+                _s[i].value = "";
+                _s[i].has_value = false;
+            }
+
+            _s[i].topic = new_topic;
             _s[i].label = label ? label : "";
             _s[i].unit  = unit ? unit : "";
-            _s[i].icon  = cfg[_key("icon", i).c_str()] | 0;
+            _s[i].icon  = _cfg_int(cfg[_key("icon", i).c_str()], 0);
             if (_s[i].icon >= ICON_COUNT) _s[i].icon = 0;
-            _s[i].dec   = cfg[_key("dec", i).c_str()] | 1;
+            _s[i].dec   = _cfg_int(cfg[_key("dec", i).c_str()], 1);
             if (_s[i].dec > 3) _s[i].dec = 3;
-            _s[i].value = "";
-            _s[i].has_value = false;
         }
 
         _mask = std::make_unique<Arduino_Canvas_Mono>(128, _line_h, nullptr);
@@ -137,6 +160,7 @@ void MqttSensorsModule::load_cfg(JsonVariantConst cfg) {
 void MqttSensorsModule::generate_cfg(JsonVariant cfg) const {
     cfg[K_X] = _x;
     cfg[K_Y] = _y;
+    cfg[K_LAYOUT] = _layout;
     cfg[K_LINE_H] = _line_h;
     cfg[K_FONT] = _font;
     cfg[K_COLOR] = _color;
@@ -200,34 +224,87 @@ void MqttSensorsModule::_on_value(size_t idx, const char* payload, size_t len) {
     _s[idx].has_value = true;
 }
 
+String MqttSensorsModule::_sensor_text(size_t idx) const {
+    String line;
+    if (_s[idx].label.length()) {
+        line += _s[idx].label;
+        line += ": ";
+    }
+    line += _s[idx].has_value ? _s[idx].value : String("--");
+    if (_s[idx].unit.length()) {
+        line += ' ';
+        line += _s[idx].unit;
+    }
+    return line;
+}
+
+uint8_t MqttSensorsModule::_pick_font(const String& text) const {
+    uint8_t fi = _font;
+    if (fi >= fonts.size()) fi = 0;
+    // Cyrillic fallback: 0/1/2/20 are the fonts with Cyrillic glyphs
+    if (_has_non_ascii(text) && !(fi == 0 || fi == 1 || fi == 2 || fi == 20))
+        fi = 0;
+    return fi;
+}
+
+void MqttSensorsModule::_draw_one_line(LedFB_GFX* gfx) {
+    _mask->fillScreen(0);
+
+    int16_t cur = 0;
+    bool any = false;
+
+    for (size_t i = 0; i < NSENS; ++i) {
+        if (_s[i].topic.isEmpty()) continue;
+
+        const String text = _sensor_text(i);
+        if (!text.length()) continue;
+
+        const uint8_t fi = _pick_font(text);
+        const bool has_icon = _s[i].icon > 0 && _s[i].icon < ICON_COUNT;
+
+        _mask->setFont(fonts[fi]);
+        int16_t x1, y1;
+        uint16_t tw, th;
+        _mask->getTextBounds(text.c_str(), 0, _line_h - 1, &x1, &y1, &tw, &th);
+
+        const int16_t icon_w = has_icon ? 8 : 0;
+        const int16_t icon_gap = has_icon ? 2 : 0;
+        const int16_t seg_w = icon_w + icon_gap + (int16_t)tw;
+
+        if (cur + seg_w > 128) break;   // no room for the next sensor
+
+        if (has_icon)
+            _mask->drawBitmap(cur, (_line_h - 8) / 2, ICONS[_s[i].icon], 8, 8, 0xFFFF);
+
+        _mask->setCursor(cur + icon_w + icon_gap, _line_h - 1);
+        _mask->print(text);
+
+        cur += seg_w + 4;   // gap between sensors
+        any = true;
+    }
+
+    if (any)
+        gfx->drawBitmap_bgfade(_x, _y, _mask->getFramebuffer(), 128, _line_h, _color, _alpha);
+}
+
 void MqttSensorsModule::_draw(LedFB_GFX* gfx) {
     if (!gfx) return;
 
     std::lock_guard<std::mutex> lock(_mtx);
     if (!_mask) return;
 
+    if (_layout == 1) {
+        _draw_one_line(gfx);
+        return;
+    }
+
     for (size_t i = 0; i < NSENS; ++i) {
         if (_s[i].topic.isEmpty()) continue;
 
-        String line;
-        if (_s[i].label.length()) {
-            line += _s[i].label;
-            line += ": ";
-        }
-        line += _s[i].has_value ? _s[i].value : String("--");
-        if (_s[i].unit.length()) {
-            line += ' ';
-            line += _s[i].unit;
-        }
-
+        const String line = _sensor_text(i);
         if (!line.length()) continue;
 
-        uint8_t fi = _font;
-        if (fi >= fonts.size()) fi = 0;
-        // Cyrillic fallback: 0/1/2/20 are the fonts with Cyrillic glyphs
-        if (_has_non_ascii(line) && !(fi == 0 || fi == 1 || fi == 2 || fi == 20))
-            fi = 0;
-
+        const uint8_t fi = _pick_font(line);
         const bool has_icon = _s[i].icon > 0 && _s[i].icon < ICON_COUNT;
 
         _mask->fillScreen(0);
