@@ -5,6 +5,7 @@
 #include <mutex>
 #include <ArduinoJson.h>
 #include "EmbUI.h"
+#include "basicui.h"
 #include "main.h"
 #include "lamp.h"
 #include "components.hpp"
@@ -804,7 +805,78 @@ void _process_pending() {
 } // namespace
 
 
+// EmbUI bug workaround: after a successful connect its reconnect task pointer
+// becomes null, and mqttStop() dereferences it -> crash/reboot. Save config
+// first and revive the task before stopping, so mqttStop() is safe.
+void _mqtt_settings_safe(Interface* interf, JsonVariantConst data, const char* action) {
+    if (!data.is<JsonObjectConst>()) return;
+
+    JsonObject cfg = embui.getConfig();
+    const bool enable = data["mqtt_ena"];
+
+    if (enable)
+        cfg["mqtt_ena"] = true;
+    else
+        cfg.remove("mqtt_ena");
+
+    auto set_str = [&](const char* key) {
+        if (data[key])
+            cfg[key] = data[key];
+        else
+            cfg.remove(key);
+    };
+
+    set_str("mqtt_host");
+
+    if (data["mqtt_port"])
+        cfg["mqtt_port"] = data["mqtt_port"];
+    else
+        cfg.remove("mqtt_port");
+
+    set_str("mqtt_user");
+
+    // keep the existing password when the field is left empty
+    const char* pass = data["mqtt_pass"].as<const char*>();
+    if (pass && *pass)
+        cfg["mqtt_pass"] = pass;
+
+    set_str("mqtt_topic");
+
+    if (data["mqtt_ka"])
+        cfg["mqtt_ka"] = data["mqtt_ka"];
+    else
+        cfg.remove("mqtt_ka");
+
+    // persist before touching the MQTT client
+    embui.autosave(true);
+
+    if (!enable) {
+        if (embui.mqttClient) {
+            if (embui.mqttClient->connected()) {
+                // Do NOT delete the client here: mqttStop() deletes it while the
+                // AsyncTCP callbacks are active and can crash/reboot the device.
+                // A graceful disconnect is enough; the reconnect task is already
+                // stopped after a successful connection.
+                embui.mqttClient->disconnect(true);
+            } else {
+                // disconnected client: deleting it is safe
+                embui.mqttReconnect();
+                embui.mqttStop();
+            }
+        }
+    } else {
+        if (embui.mqttClient)
+            embui.mqttReconnect();   // creates the reconnect task and connects
+        else
+            embui.mqttStart();       // first start, client does not exist yet
+    }
+
+    if (interf) basicui::page_system_settings(interf, {});
+}
+
 void mqtt_hass_setup() {
+    embui.action.replace("sys_ntwrk_mqtt",
+        [](Interface *interf, JsonVariantConst data, const char *action) { _mqtt_settings_safe(interf, data, action); });
     embui.action.add(A_eff_set_name,
         [](Interface *interf, JsonVariantConst data, const char *action) { _eff_set_name_cb(interf, data, action); });
     _arm_will();

@@ -32,6 +32,8 @@ static const uint32_t M_D   = 1u << PIN_D;
 
 static const uint32_t RGB_MASK = M_R0 | M_G0 | M_B0 | M_R1 | M_G1 | M_B1;
 static const uint32_t MUX_MASK[4] = { M_A, M_B, M_C, M_D };
+static uint32_t MUX_ON[16];
+static uint32_t MUX_OFF[16];
 
 // 13 регистров DP3264S: 0x020f = 16 scan, 0x0C1C = mode 0.
 static const uint16_t kRegs[13] = {
@@ -77,6 +79,18 @@ void ESP32_DP3264S::begin() {
     }
 
     buildExpand();
+
+    // precompute A-D bit masks so a row change is two GPIO writes,
+    // not four independent pin writes
+    for (uint8_t r = 0; r < 16; ++r) {
+        uint32_t on = 0, off = 0;
+        for (uint8_t j = 0; j < 4; ++j) {
+            if (r & (1u << j)) on |= MUX_MASK[j];
+            else off |= MUX_MASK[j];
+        }
+        MUX_ON[r] = on;
+        MUX_OFF[r] = off;
+    }
 
     for (int i = 0; i < 13; i++) {
         sendFramePrefix();
@@ -147,10 +161,8 @@ void ESP32_DP3264S::sendToAllRGB(uint16_t data, uint16_t latches) {
 }
 
 void ESP32_DP3264S::setMux(uint8_t row) {
-    for (uint8_t j = 0; j < 4; j++) {
-        if (row & (1u << j)) SET(MUX_MASK[j]);
-        else CLR(MUX_MASK[j]);
-    }
+    GPIO.out_w1ts = MUX_ON[row & 0x0F];
+    GPIO.out_w1tc = MUX_OFF[row & 0x0F];
 }
 
 void ESP32_DP3264S::sendPixel(const uint32_t bits[16], bool latch) {
@@ -215,7 +227,9 @@ void ESP32_DP3264S::show() {
                 }
 
                 if (clk_count == 112) {
+                    portDISABLE_INTERRUPTS();
                     setMux(row);
+                    portENABLE_INTERRUPTS();
                     row++;
                     if (row >= 16) row = 0;
                 }
@@ -235,8 +249,10 @@ void ESP32_DP3264S::show() {
     // Строчный суффикс: 64 прохода x 16 строк, OE 4/12 DCLK, слот 64 DCLK.
     for (uint16_t pass = 0; pass < 32; pass++) {
         for (uint8_t r = 0; r < 16; r++) {
+            portDISABLE_INTERRUPTS();
             setMux(r);
             SET(M_OE);
+            portENABLE_INTERRUPTS();
             if (pass == 0 && r == 0) {
                 sendClocks(12);
                 CLR(M_OE);
