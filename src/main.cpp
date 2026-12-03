@@ -45,6 +45,7 @@ Copyright © 2020 Dmytro Korniienko (kDn)
 #include "components.hpp"
 #include "log.h"
 #include "mqtt_hass.hpp"
+#include "mqtt_sensors.hpp"
 
 // restores LED fb config from file
 void led_fb_setup();
@@ -124,6 +125,7 @@ void setup() {
 void loop() {
     embui.handle(); // цикл, необходимый фреймворку
     mqtt_hass_loop();
+    mqtt_sensors_loop();
     // do not have anything usefull there except mike and ftp
     vTaskDelay(1);
 }
