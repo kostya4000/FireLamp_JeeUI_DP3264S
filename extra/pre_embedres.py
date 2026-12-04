@@ -81,8 +81,8 @@ def compress_file(src_file, f_hndlr):
 
 
 def embed_resources():
-    #if not os.path.exists(outdir):
-    #    os.makedirs(outdir)
+    if not os.path.exists(outdir):
+        os.makedirs(outdir)
     # make header file
     with open(outdir + 'embed.h', 'wt') as f_hdr:
         f_hdr.write("static const char __BUILD_TSTAMP[] = \"%d\";\n" % int(datetime.now().timestamp()))
