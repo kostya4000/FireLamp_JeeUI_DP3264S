@@ -41,8 +41,13 @@ static const uint16_t kRegs[13] = {
     0x08BF, 0x0960, 0x0ABE, 0x0B8B, 0x0C1C, 0x0D12
 };
 
+#ifdef DP3264S_RECORD_ONLY
+#define SET(m) do { if (_record_only) _shadow |= (m); else GPIO.out_w1ts = (m); } while (0)
+#define CLR(m) do { if (_record_only) _shadow &= ~(m); else GPIO.out_w1tc = (m); } while (0)
+#else
 #define SET(m) (GPIO.out_w1ts = (m))
 #define CLR(m) (GPIO.out_w1tc = (m))
+#endif
 
 // Diagnostic: extra delay after CLK low, in busy-loop iterations.
 // 0 = normal speed. Used to check whether marginal 3.3V signals cause artifacts.
@@ -54,6 +59,62 @@ static const uint16_t kRegs[13] = {
 #define BIT_DELAY() __asm__ volatile("")
 
 ESP32_DP3264S::ESP32_DP3264S() : GFXcanvas16(128, 64) {
+}
+
+void ESP32_DP3264S::startCapture(uint16_t* high, uint16_t* low, size_t max) {
+    _cap_buf = high;
+    _cap_low = low;
+    _cap_max = max;
+    _cap_len = 0;
+    _cap_low_len = 0;
+}
+
+size_t ESP32_DP3264S::endCapture() {
+    size_t n = _cap_len;
+    _cap_buf = nullptr;
+    _cap_low = nullptr;
+    _cap_max = 0;
+    return n;
+}
+
+inline void ESP32_DP3264S::_captureLowWord() {
+    if (!_cap_low || _cap_low_len >= _cap_max) return;
+    uint32_t o = _record_only ? _shadow : GPIO.out;
+    uint16_t w = 0;
+    w |= ((o >> PIN_R0) & 1) << 0;
+    w |= ((o >> PIN_G0) & 1) << 1;
+    w |= ((o >> PIN_B0) & 1) << 2;
+    w |= ((o >> PIN_R1) & 1) << 3;
+    w |= ((o >> PIN_G1) & 1) << 4;
+    w |= ((o >> PIN_B1) & 1) << 5;
+    w |= ((o >> PIN_LAT) & 1) << 6;
+    w |= ((o >> PIN_OE) & 1) << 7;
+    w |= ((o >> PIN_A) & 1) << 8;
+    w |= ((o >> PIN_B) & 1) << 9;
+    w |= ((o >> PIN_C) & 1) << 10;
+    w |= ((o >> PIN_D) & 1) << 11;
+    w |= ((o >> PIN_CLK) & 1) << 12;
+    _cap_low[_cap_low_len++] = w;
+}
+
+inline void ESP32_DP3264S::_captureWord() {
+    if (!_cap_buf || _cap_len >= _cap_max) return;
+    uint32_t o = _record_only ? _shadow : GPIO.out;
+    uint16_t w = 0;
+    w |= ((o >> PIN_R0) & 1) << 0;
+    w |= ((o >> PIN_G0) & 1) << 1;
+    w |= ((o >> PIN_B0) & 1) << 2;
+    w |= ((o >> PIN_R1) & 1) << 3;
+    w |= ((o >> PIN_G1) & 1) << 4;
+    w |= ((o >> PIN_B1) & 1) << 5;
+    w |= ((o >> PIN_LAT) & 1) << 6;
+    w |= ((o >> PIN_OE) & 1) << 7;
+    w |= ((o >> PIN_A) & 1) << 8;
+    w |= ((o >> PIN_B) & 1) << 9;
+    w |= ((o >> PIN_C) & 1) << 10;
+    w |= ((o >> PIN_D) & 1) << 11;
+    w |= ((o >> PIN_CLK) & 1) << 12;
+    _cap_buf[_cap_len++] = w;
 }
 
 void ESP32_DP3264S::buildExpand() {
@@ -120,9 +181,11 @@ void ESP32_DP3264S::sendFramePrefix() {
 
 IRAM_ATTR void ESP32_DP3264S::sendBit(uint32_t dataMask) {
     // данные и CLK поднимаем одной записью: экономит ~60 нс на бит
-    GPIO.out_w1ts = dataMask | M_CLK;
+    SET(dataMask | M_CLK);
+    _captureWord();
     __asm__ volatile("nop;nop;nop;nop;");
     CLR(RGB_MASK | M_CLK);
+    _captureLowWord();
 #if DP3264S_SLOW_CLK > 0
     for (volatile int i = 0; i < DP3264S_SLOW_CLK; ++i) { __asm__ volatile("nop"); }
 #endif
@@ -133,7 +196,9 @@ IRAM_ATTR void ESP32_DP3264S::sendClocks(uint16_t n) {
     CLR(RGB_MASK | M_CLK);
     while (n--) {
         SET(M_CLK);
+        _captureWord();
         CLR(M_CLK);
+        _captureLowWord();
         BIT_DELAY();
     }
 }
@@ -143,7 +208,9 @@ void ESP32_DP3264S::sendLatches(uint16_t n) {
     SET(M_LAT);
     while (n--) {
         SET(M_CLK);
+        _captureWord();
         CLR(M_CLK);
+        _captureLowWord();
         BIT_DELAY();
     }
     CLR(M_LAT);
@@ -152,6 +219,7 @@ void ESP32_DP3264S::sendLatches(uint16_t n) {
 void ESP32_DP3264S::sendVsync() {
     CLR(RGB_MASK | M_CLK);
     SET(M_CLK);
+    _captureWord();
     sendLatches(3);
 }
 
@@ -162,7 +230,9 @@ void ESP32_DP3264S::sendToAllRGB(uint16_t data, uint16_t latches) {
         if ((data << (i & 15)) & 0x8000) SET(RGB_MASK);
         else CLR(RGB_MASK);
         SET(M_CLK);
+        _captureWord();
         CLR(M_CLK);
+        _captureLowWord();
         BIT_DELAY();
     }
     CLR(M_LAT);
@@ -170,8 +240,8 @@ void ESP32_DP3264S::sendToAllRGB(uint16_t data, uint16_t latches) {
 }
 
 IRAM_ATTR void ESP32_DP3264S::setMux(uint8_t row) {
-    GPIO.out_w1ts = MUX_ON[row & 0x0F];
-    GPIO.out_w1tc = MUX_OFF[row & 0x0F];
+    SET(MUX_ON[row & 0x0F]);
+    CLR(MUX_OFF[row & 0x0F]);
 }
 
 IRAM_ATTR void ESP32_DP3264S::sendPixel(const uint32_t bits[16], bool latch) {

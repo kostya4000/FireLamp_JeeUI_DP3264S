@@ -46,6 +46,9 @@ Copyright © 2020 Dmytro Korniienko (kDn)
 #include "log.h"
 #include "mqtt_hass.hpp"
 #include "mqtt_sensors.hpp"
+#ifdef DP3264S_DMA_TEST
+#include "dma/dma_test.hpp"
+#endif
 
 // restores LED fb config from file
 void led_fb_setup();
@@ -53,6 +56,10 @@ void led_fb_setup();
 
 // Arduino setup
 void setup() {
+#ifdef DP3264S_DMA_TEST
+    dma_test_run();
+    return;
+#endif
     // debug console
 #if ARDUINO_USB_CDC_ON_BOOT == 1
     Serial.begin();

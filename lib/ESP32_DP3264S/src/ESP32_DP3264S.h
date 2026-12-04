@@ -14,6 +14,12 @@ public:
     void begin();
     void show();
 
+    // diagnostic: capture one frame as one 16-bit GPIO word per CLK
+    void startCapture(uint16_t* high, uint16_t* low, size_t max);
+    size_t endCapture();
+    size_t captureLowLength() const { return _cap_low_len; }
+    void setRecordOnly(bool v) { _record_only = v; }
+
     static uint16_t Color888(uint8_t r, uint8_t g, uint8_t b) {
         return ((uint16_t)(r & 0xF8) << 8) |
                ((uint16_t)(g & 0xFC) << 3) |
@@ -33,4 +39,14 @@ private:
 
     uint32_t expand[256];
     uint8_t configIndex = 0;
+
+    bool _record_only = false;
+    uint32_t _shadow = 0;
+    uint16_t* _cap_buf = nullptr;
+    uint16_t* _cap_low = nullptr;
+    size_t _cap_max = 0;
+    size_t _cap_len = 0;
+    size_t _cap_low_len = 0;
+    void _captureWord();
+    void _captureLowWord();
 };
