@@ -45,6 +45,7 @@ An object file for LED output devices, backends and buffers
 #include "embuifs.hpp"
 #include "char_const.h"
 #include "display_dp3264s.hpp"
+#include "display_hub75_i2s.hpp"
 #include "log.h"
 
 #define FASTLED_VOLTAGE         5
@@ -58,10 +59,18 @@ bool LEDDisplay::start(){
     JsonDocument doc;
     // если конфиг отсутствует — запускаем нашу панель DP3264S 128x64 по умолчанию
     if (embuifs::deserializeFile(doc, TCONST_fcfg_display))
-        return _start_hub75(doc);
+        return _start_dp3264s();
 
-    // a shortcut for hub75 testing
-    if (doc[T_display_type] == static_cast<int>(engine_t::hub75))
+    // Явный dtype имеет приоритет: после переключения типа дисплея в конфиге
+    // могут оставаться оба объекта (hub75 и ws2812).
+    if (doc[T_display_type].is<int>()) {
+        if (doc[T_display_type].as<int>() == static_cast<int>(engine_t::hub75))
+            return _start_hub75(doc);
+        return _start_rmt(doc);
+    }
+
+    // Старые конфиги без dtype определяем по наличию объекта hub75.
+    if (doc[T_hub75].is<JsonObject>())
         return _start_hub75(doc);
 
     return _start_rmt(doc);
@@ -129,26 +138,99 @@ bool LEDDisplay::_start_rmt_engine(){
 }
 
 bool LEDDisplay::_start_hub75(const JsonDocument& doc){
-  // do not mess with existing engine
-  if (_dengine) return false;
+    if (_dengine) return false;
+
+    const JsonVariantConst h = doc[T_hub75];
+    if (h.isNull()) {
+        LOGE(T_Display, println, "HUB75 selected but /display.json has no hub75 settings");
+        return false;
+    }
+
+    // Driver ID 6 is this project's DP3264S bit-bang driver. IDs 0..5 are
+    // the original MatrixPanel_I2S_DMA drivers exposed by the existing UI.
+    const int driver = h[T_shift_drv] | 0;
+    if (driver == 6) return _start_dp3264s();
+
+#ifndef LEDFB_WITH_HUB75_I2S
+    LOGE(T_Display, println, "HUB75 I2S backend is disabled in build flags");
+    return false;
+#else
+    if (driver < 0 || driver > 5) {
+        LOGE(T_Display, printf, "Unsupported HUB75 driver ID: %d\n", driver);
+        return false;
+    }
+
+    const uint16_t w = h[T_width] | 64;
+    const uint16_t height = h[T_height] | 32;
+    const HUB75_I2S_CFG::i2s_pins pins = {
+        (int8_t)(h[T_R1] | -1), (int8_t)(h[T_G1] | -1), (int8_t)(h[T_B1] | -1),
+        (int8_t)(h[T_R2] | -1), (int8_t)(h[T_G2] | -1), (int8_t)(h[T_B2] | -1),
+        (int8_t)(h[T_A] | -1),  (int8_t)(h[T_B] | -1),
+        (int8_t)(h[T_C] | -1),  (int8_t)(h[T_D] | -1),
+        (int8_t)(h[T_E] | -1),  (int8_t)(h[T_LAT] | -1),
+        (int8_t)(h[T_OE] | -1), (int8_t)(h[T_CLK] | -1)
+    };
+    const int required_pins[] = {
+        pins.r1, pins.g1, pins.b1, pins.r2, pins.g2, pins.b2,
+        pins.lat, pins.oe, pins.clk
+    };
+    for (int pin : required_pins) {
+        if (pin < 0) {
+            LOGE(T_Display, println,
+                 "HUB75 I2S needs RGB1/2, CLK, LAT and OE pins configured");
+            return false;
+        }
+    }
+
+    const int clk_rate = h[T_clk_rate] | 8000000;
+    const auto clk = (clk_rate == 16000000 || clk_rate == 20000000)
+        ? static_cast<HUB75_I2S_CFG::clk_speed>(clk_rate)
+        : HUB75_I2S_CFG::HZ_8M;
+    const auto shift_driver =
+        static_cast<HUB75_I2S_CFG::shift_driver>(driver);
+
+    HUB75_I2S_CFG cfg(
+        w, height, 1, pins, shift_driver, HUB75_I2S_CFG::TYPE138, false, clk,
+        (uint8_t)(h[T_lat_blank] | 2),
+        h[T_clk_phase],
+        (uint16_t)(h[T_min_refresh] | 60),
+        (uint8_t)(h[T_color_depth] | 6));
+
     _etype = engine_t::hub75;
+    tiles.setTileDimensions(w, height, 1, 1);
+    LOGI(T_Display, printf, "starting generic HUB75 I2S engine %ux%u driver=%d\n",
+         w, height, driver);
 
-    // Панель физически 128x64 — размер фиксирован, конфиг UI его не меняет.
-    uint16_t w = 128, h = 64;
+    auto *i2s_engine = new LegacyHUB75I2SDisplayEngine(cfg);
+    if (!i2s_engine->ready()) {
+        delete i2s_engine;
+        LOGE(T_Display, println, "MatrixPanel_I2S_DMA initialization failed");
+        return false;
+    }
 
+    _dengine = i2s_engine;
+    _canvas = std::make_shared<LedFB<CRGB>>(
+        w, height, _dengine->getBuffer());
+    _gfx = std::make_shared<LedFB_GFX>(_canvas);
+    brightness(_brt);
+    return true;
+#endif
+}
+
+bool LEDDisplay::_start_dp3264s() {
+    if (_dengine) return false;
+
+    _etype = engine_t::hub75;
+    constexpr uint16_t w = 128;
+    constexpr uint16_t h = 64;
     tiles.setTileDimensions(w, h, 1, 1);
 
-    LOGI(T_Display, printf, "starting DP3264S engine %ux%u\n", w, h);
-
+    LOGI(T_Display, printf, "starting DP3264S bit-bang engine %ux%u\n", w, h);
     _dengine = new DP3264S_DisplayEngine(w, h);
-
-    // attach buffer to an object that will perform matrix layout trasformation on buffer access
-    _canvas = std::make_shared< LedFB<CRGB> >(w, h, _dengine->getBuffer());
-    // this is a simple flat matrix so I use default 2D transformation
-    _gfx = std::make_shared< LedFB_GFX >(_canvas);
-
-    brightness(_brt);   // reset brightness level
-
+    _canvas = std::make_shared<LedFB<CRGB>>(
+        w, h, _dengine->getBuffer());
+    _gfx = std::make_shared<LedFB_GFX>(_canvas);
+    brightness(_brt);
     return true;
 }
 

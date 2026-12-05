@@ -85,7 +85,7 @@ struct TextBitMapCfg {
 // My LED engine controller
 class LEDDisplay {
 
-    engine_t _etype;        // type of backend to use
+    engine_t _etype{engine_t::ws2812};  // default until a display config is loaded
     int _gpio{-1};          // fastled gpio
     uint32_t fastled_current_limit{FASTLED_CURRENT_LIMIT};      // Led strip current limit
     EOrder _color_ordr;     // FastLED color order for sw stripes
@@ -120,6 +120,7 @@ class LEDDisplay {
     bool _start_rmt(const JsonDocument& doc);
     bool _start_rmt_engine();
     bool _start_hub75(const JsonDocument& doc);
+    bool _start_dp3264s();
 
 public:
 
