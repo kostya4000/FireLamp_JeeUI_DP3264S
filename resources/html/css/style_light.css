@@ -121,3 +121,13 @@ padding: 0 !important;
 .pure-form-stacked select option{
 	padding: 0.35em 0.5em;
 }
+
+/* Настройки LED-дисплея: поля ввода и списки — на всю ширину колонки */
+#display_hub75 input[type=number],
+#display_hub75 input[type=text],
+#display_hub75 select{
+	width: 100%;
+	min-width: 0;
+	margin-left: 0;
+	margin-right: 0;
+}
