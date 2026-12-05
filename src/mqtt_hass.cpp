@@ -75,6 +75,7 @@ static const ModInfo _mods[] = {
     {T_weather,     "Weather",      "mdi:weather-partly-cloudy"},
     {T_narodmon,    "NarodMon",     "mdi:cloud"},
     {T_sensors,     "Sensors",      "mdi:thermometer"},
+    {T_nowplaying,  "Now Playing",  "mdi:music"},
 };
 static int _last_mod[sizeof(_mods)/sizeof(_mods[0])];
 

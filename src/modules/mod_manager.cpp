@@ -52,6 +52,7 @@
 #include "clock/mod_clock.hpp"
 #include "tetrisclock/mod_tetrisclock.hpp"
 #include "mqttsensors/mod_mqttsensors.hpp"
+#include "nowplaying/mod_nowplaying.hpp"
 #include "omnicron/omnicron.hpp"
 #include "mod_textq.hpp"
 #include "weather/weather.hpp"
@@ -61,11 +62,12 @@
 
 
 // array with all available module names (labels) we can run
-static constexpr std::array<const char*, 9> wdg_list = {
+static constexpr std::array<const char*, 10> wdg_list = {
   T_alrmclock,
   T_clock,
   T_tetrisclock,
   T_mqttsensors,
+  T_nowplaying,
   T_narodmon,
   T_omnicron,
   T_txtscroll,
@@ -466,6 +468,8 @@ void ModuleManager::_spawn(const char* label){
     w = std::make_unique<TetrisClockModule>();
   } else if(std::string_view(label).compare(T_mqttsensors) == 0){
     w = std::make_unique<MqttSensorsModule>();
+  } else if(std::string_view(label).compare(T_nowplaying) == 0){
+    w = std::make_unique<NowPlayingModule>();
   } else if(std::string_view(label).compare(T_alrmclock) == 0){
     w = std::make_unique<AlarmClock>();
   } else if(std::string_view(label).compare(T_txtscroll) == 0){
