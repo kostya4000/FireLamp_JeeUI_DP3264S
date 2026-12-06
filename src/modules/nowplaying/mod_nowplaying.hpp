@@ -96,7 +96,10 @@ class NowPlayingModule : public GenericModule {
     void _draw(LedFB_GFX* gfx);
     void _load_token_nvs();
     void _save_token_nvs();
+    void _load_auto_nvs();
+    void _save_auto_nvs();
     void _restore_clocks();
+    void _check_pause_timeout();
     void _ensure_mask();
     static void _task_entry(void* arg);
 #if defined(NOWPLAYING_COVER) && NOWPLAYING_COVER

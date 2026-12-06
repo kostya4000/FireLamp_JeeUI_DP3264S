@@ -107,6 +107,28 @@ void NowPlayingModule::_save_token_nvs() {
         handle->commit();
 }
 
+void NowPlayingModule::_save_auto_nvs() {
+    esp_err_t err;
+    auto handle = nvs::open_nvs_handle(T_nowplaying, NVS_READWRITE, &err);
+    if (err != ESP_OK) return;
+    handle->set_item("saved_clock", (uint8_t)_saved_clock);
+    handle->set_item("saved_tetris", (uint8_t)_saved_tetris);
+    handle->commit();
+}
+
+void NowPlayingModule::_load_auto_nvs() {
+    uint8_t clk = 0, tet = 0;
+    esp_err_t err;
+    auto handle = nvs::open_nvs_handle(T_nowplaying, NVS_READONLY, &err);
+    if (err == ESP_OK) {
+        handle->get_item("saved_clock", clk);
+        handle->get_item("saved_tetris", tet);
+    }
+    _saved_clock = clk;
+    _saved_tetris = tet;
+    _auto_mode = clk || tet;
+}
+
 void NowPlayingModule::load_cfg(JsonVariantConst cfg) {
     std::lock_guard<std::mutex> lock(_mtx);
 
@@ -124,6 +146,7 @@ void NowPlayingModule::load_cfg(JsonVariantConst cfg) {
     } else if (_ha_token.isEmpty()) {
         _load_token_nvs();
     }
+    _load_auto_nvs();
 
     #if defined(NOWPLAYING_COVER) && NOWPLAYING_COVER
     _cover_enabled = cfg[K_COVER] | _cover_enabled;
@@ -238,8 +261,10 @@ void NowPlayingModule::_run_task() {
             std::lock_guard<std::mutex> lock(_mtx);
             interval = _poll_ms;
         }
-        for (uint16_t waited = 0; _run && waited < interval; waited += 100)
+        for (uint16_t waited = 0; _run && waited < interval; waited += 100) {
             vTaskDelay(pdMS_TO_TICKS(100));
+            _check_pause_timeout();
+        }
     }
 
     _task = nullptr;
@@ -264,8 +289,22 @@ void NowPlayingModule::_restore_clocks() {
     _saved_tetris = false;
     _auto_mode = false;
     _paused_since = 0;
+    _save_auto_nvs();
     if (clk) zookeeper.start(T_clock);
     if (tet) zookeeper.start(T_tetrisclock);
+}
+
+void NowPlayingModule::_check_pause_timeout() {
+    bool restore = false;
+    {
+        std::lock_guard<std::mutex> lock(_mtx);
+        if (!_paused_since || _auto_hidden) return;
+        if (millis() - _paused_since <= 10000) return;
+        _auto_hidden = true;
+        _paused_since = 0;
+        restore = _auto_mode;
+    }
+    if (restore) _restore_clocks();
 }
 
 bool NowPlayingModule::_http_get(const String& url, const String& bearer, String* text, std::vector<uint8_t>* bin) {
@@ -449,8 +488,11 @@ void NowPlayingModule::_poll() {
     // Auto-switch: while music plays, hide the clock/Tetris modules and show
     // this overlay. After a pause longer than 10 seconds, restore them.
     if (playing && title.length()) {
-        _auto_hidden = false;
-        _paused_since = 0;
+        {
+            std::lock_guard<std::mutex> lock(_mtx);
+            _auto_hidden = false;
+            _paused_since = 0;
+        }
         if (!_auto_mode) {
             const bool clk = zookeeper.getModuleStatus(T_clock);
             const bool tet = zookeeper.getModuleStatus(T_tetrisclock);
@@ -458,21 +500,24 @@ void NowPlayingModule::_poll() {
                 _saved_clock = clk;
                 _saved_tetris = tet;
                 _auto_mode = true;
+                _save_auto_nvs();
                 if (clk) zookeeper.stop(T_clock);
                 if (tet) zookeeper.stop(T_tetrisclock);
             }
         }
     } else if (paused) {
-        if (_auto_mode) {
-            if (!_paused_since) _paused_since = millis();
-            if (millis() - _paused_since > 10000) {
-                _restore_clocks();
-                _auto_hidden = true;
-            }
+        std::lock_guard<std::mutex> lock(_mtx);
+        if (!_auto_hidden && !_paused_since)
+            _paused_since = millis();
+    } else {
+        bool restore;
+        {
+            std::lock_guard<std::mutex> lock(_mtx);
+            restore = _auto_mode;
+            _auto_hidden = true;
+            _paused_since = 0;
         }
-    } else if (_auto_mode) {
-        _restore_clocks();
-        _auto_hidden = true;
+        if (restore) _restore_clocks();
     }
 
     String cover_key = attrs["entity_picture"] | "";
@@ -654,7 +699,7 @@ void NowPlayingModule::_draw(LedFB_GFX* gfx) {
     if (!gfx) return;
 
     std::lock_guard<std::mutex> lock(_mtx);
-    if (!_active || !_mask || !_mask->getFramebuffer()) return;
+    if (!_active || _auto_hidden || !_mask || !_mask->getFramebuffer()) return;
 
     if (_cover_ready && _cover_buf)
         gfx->Arduino_GFX::draw16bitRGBBitmap(0, COVER_Y, _cover_buf.get(), COVER_SIZE, COVER_SIZE);
