@@ -16,6 +16,8 @@ jobs:
   build:
     name: Send Message
     runs-on: ubuntu-latest
+    # Upstream Telegram secrets are not available in forks; skip there.
+    if: github.repository == 'vortigont/FireLamp_JeeUI'
     steps:
       - name: send Telegram Message about release
         uses: Ofceab-Studio/telegram-action@1.0.1
