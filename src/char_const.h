@@ -149,6 +149,7 @@ static constexpr const char* T_clock = "clock";
 static constexpr const char* T_tetrisclock = "tetrisclock"; // LABEL Tetris clock module
 static constexpr const char* T_mqttsensors = "mqttsensors"; // LABEL MQTT sensors overlay
 static constexpr const char* T_nowplaying = "nowplaying";   // LABEL Now Playing (HA media_player) overlay
+static constexpr const char* T_equalizer = "equalizer";     // LABEL I2S microphone equalizer overlay
 static constexpr const char* T_narodmon = "narodmon";               // NarodMon source
 static constexpr const char* T_omnicron = "omnicron";               // CronoS scheduler
 static constexpr const char* T_sensors = "sensors";                 // LABEL Sensor's manager module
