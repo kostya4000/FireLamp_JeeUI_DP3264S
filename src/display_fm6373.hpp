@@ -94,6 +94,7 @@ private:
     volatile bool snap_writing = false;
     portMUX_TYPE snap_mux = portMUX_INITIALIZER_UNLOCKED;
     volatile uint8_t dither_phase = 0;
+    volatile uint8_t dither_slow = 0;
     volatile int next_row = 0;
 
     uint8_t _brt = 255;
@@ -204,7 +205,9 @@ private:
                 e->snap_ready = false;
             }
             portEXIT_CRITICAL(&e->snap_mux);
-            e->dither_phase++;
+            // advance the Bayer phase only every 4th frame: keeps the dither
+            // texture averaged without the visible per-frame "jump" of blue
+            if (((++e->dither_slow) & 3) == 0) e->dither_phase++;
         }
         e->next_row = y;
     }
@@ -236,21 +239,14 @@ private:
             for (int chip = 0; chip < CHIPS; ++chip) {
                 const int x = chip * 16 + ch;
                 // Two RGB lanes drive two adjacent panel rows (y and y+1).
-                const int sy2 = (sy + 1) & (H - 1);
-                const CRGB p1 = src[(size_t)sy * W + x];
-                const CRGB p2 = src[(size_t)sy2 * W + x];
-                const uint8_t *brow2 = &bayer[((sy2 + ph) & 7) * 8];
+                // Both RGB lanes drive the two 64px halves of the same row.
+                const CRGB p1 = (y == 0) ? CRGB(0,0,0) : src[(size_t)sy * W + x];
                 const uint8_t th = brow[(x + xsh) & 7] * 4;
                 const uint8_t r = (uint16_t)p1.r * _brt / 255;
                 const uint8_t g = (uint16_t)p1.g * _brt / 255;
                 const uint8_t b = (uint16_t)p1.b * _brt / 255;
                 const uint16_t lane = (r > th) | (((g > th) ? 1 : 0) << 1) | (((b > th) ? 1 : 0) << 2);
-                const uint8_t th2 = brow2[(x + xsh) & 7] * 4;
-                const uint8_t r2 = (uint16_t)p2.r * _brt / 255;
-                const uint8_t g2 = (uint16_t)p2.g * _brt / 255;
-                const uint8_t b2 = (uint16_t)p2.b * _brt / 255;
-                const uint16_t lane2 = (r2 > th2) | (((g2 > th2) ? 1 : 0) << 1) | (((b2 > th2) ? 1 : 0) << 2);
-                const uint16_t v = (uint16_t)((lane & 0x07) | (lane2 << 3));
+                const uint16_t v = (uint16_t)(lane | (lane << 3));
                 for (int k = 0; k < 16; ++k) *p++ = v | W_OE;
             }
             *p++ = W_OE | W_LAT;

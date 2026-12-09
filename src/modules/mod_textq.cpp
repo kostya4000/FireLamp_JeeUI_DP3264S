@@ -99,8 +99,12 @@ void TextQRenderer::start(){
 }
 
 void TextQRenderer::stop(){
-  std::lock_guard<std::mutex> lock(mtx);
+  // Detach the overlay FIRST: display.show() holds its overlay-stack mutex
+  // while calling our callback, and that callback takes `mtx`.  Taking `mtx`
+  // before detaching inverts the lock order and deadlocks (watchdog reboot).
   display.detachOverlay(render_cb.id);
+
+  std::lock_guard<std::mutex> lock(mtx);
   _active = false;
   // if some message in progress now, push it back to the front of the queue
   if (current_msg)
@@ -348,6 +352,14 @@ ModTextDisplay::~ModTextDisplay(){
   embui.action.remove(A_set_mod_txtscroll_profile_save);
   
   stop();
+}
+
+void ModTextDisplay::start(){
+  for (auto &s : _renders) s->start();
+}
+
+void ModTextDisplay::stop(){
+  for (auto &s : _renders) s->stop();
 }
 
 void ModTextDisplay::_spawn_instance(JsonObjectConst config, JsonObjectConst text_profile){

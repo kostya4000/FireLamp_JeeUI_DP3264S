@@ -241,8 +241,8 @@ public:
   ModTextDisplay();
   ~ModTextDisplay();
 
-  void start() override {};
-  void stop() override {};
+  void start() override;
+  void stop() override;
 
   /**
    * @brief enqueue new message to the scroller instance with specified ID

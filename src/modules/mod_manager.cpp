@@ -384,6 +384,17 @@ void ModuleManager::start(const char* label){
       LOGD(T_ModMGR, println, "already running");
       return;
     }
+    // reuse a previously stopped instance (it was kept alive on purpose)
+    auto j = std::find_if(_stopped.begin(), _stopped.end(), MatchLabel<module_pt>(label));
+    if (j != _stopped.end()){
+      (*j)->start();
+      _modules.push_back(std::move(*j));
+      _stopped.erase(j);
+      esp_err_t err;
+      std::unique_ptr<nvs::NVSHandle> handle = nvs::open_nvs_handle(T_module, NVS_READWRITE, &err);
+      if (err == ESP_OK) { uint32_t state = 1; handle->set_item(label, state); }
+      return;
+    }
   }
 
   esp_err_t err;
@@ -415,9 +426,13 @@ void ModuleManager::start(const char* label){
 void ModuleManager::stop(const char* label){
   if (!label) return;
   // check if such module is already spawned
-  auto i = std::find_if(_modules.cbegin(), _modules.cend(), MatchLabel<module_pt>(label));
-  if ( i != _modules.cend() ){
+  auto i = std::find_if(_modules.begin(), _modules.end(), MatchLabel<module_pt>(label));
+  if ( i != _modules.end() ){
     LOGI(T_ModMGR, printf, "deactivate %s\n", label);
+    // stop it (detach overlays/timers) but do NOT destroy: destroying it here
+    // would remove EmbUI actions while the action registry is being dispatched
+    (*i)->stop();
+    _stopped.push_back(std::move(*i));
     _modules.erase(i);
     // remove state flag from NVS
     std::unique_ptr<nvs::NVSHandle> handle = nvs::open_nvs_handle(T_module, NVS_READWRITE);

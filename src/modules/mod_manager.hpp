@@ -399,6 +399,10 @@ private:
 
     // module instances container
     std::list<module_pt> _modules;
+    // Stopped modules are kept alive instead of being destroyed inside the
+    // EmbUI action handler (their destructor removes actions from the registry
+    // that is currently being dispatched -> crash/reboot).
+    std::list<module_pt> _stopped;
 
     esp_event_handler_instance_t _hdlr_cmd_evt = nullptr;
 
