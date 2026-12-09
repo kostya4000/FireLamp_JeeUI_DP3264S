@@ -121,6 +121,7 @@ class LEDDisplay {
     bool _start_rmt_engine();
     bool _start_hub75(const JsonDocument& doc);
     bool _start_dp3264s();
+    bool _start_fm6373();
 
 public:
 

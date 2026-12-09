@@ -36,6 +36,7 @@ Copyright © 2020 Dmytro Korniienko (kDn)
 */
 
 #include "main.h"
+#include <LittleFS.h>
 #include "filehelpers.hpp"
 #include "lamp.h"
 #include "interface.h"
@@ -76,6 +77,12 @@ void setup() {
     //evt::debug();
 
     set_static_http_handlers();
+    // Mount FS early and start the display BEFORE Wi-Fi: LCD_CAM must be
+    // initialised before the Wi-Fi/PHY stack, otherwise the DMA engine does
+    // not run (verified with an isolated test firmware).
+    LittleFS.begin(true);
+    display.start();
+
     //  *** EmbUI ***
     // Инициализируем EmbUI фреймворк - загружаем конфиг, запускаем WiFi и все зависимые от него службы
     embui.begin();
@@ -85,8 +92,6 @@ void setup() {
     // register EmbUI action callbacks
     embui_actions_register();
 
-    // Load display configuration from file and create a proper LED buffer
-    display.start();
     // Load tm1637 if enabled
     tm1637_setup();
     // Load button support if enabled

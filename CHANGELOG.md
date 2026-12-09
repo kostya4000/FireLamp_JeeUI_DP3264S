@@ -1,5 +1,15 @@
 # Change Log
 
+## 4.2.6
+ - FM6373 128x64 (1/64 scan, TC7559KB) driver 7: LCD_CAM + GDMA backend, ~104 Hz
+ - row engine rebuilt on GDMA `on_trans_eof` (one event per row) with a legacy
+   `out_done` fallback; first two rows are preloaded before DMA start
+ - full frame precomputed in PSRAM, DMA only copies a ready row from internal RAM
+ - 8x8 Bayer temporal dithering (64 phases) on the binary FM6373 panel
+ - vertical alignment compensated with `sy = y - 5`
+ - display starts before Wi-Fi (LCD_CAM must be initialised first)
+ - 16 MB build: cover/OTA + microphone equalizer; 4 MB build: base feature set
+
 ## 4.2.0
  - revised workflows, added self-hosted runner for release builds
  - fix: button events edit was always saving first entry in a list (#199)
