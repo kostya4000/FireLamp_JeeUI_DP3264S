@@ -221,7 +221,7 @@ private:
             15,47, 7,39,13,45, 5,37,
             63,31,55,23,61,29,53,21
         };
-        const int sy = (y + H - 5) & (H - 1);
+        const int sy = (y + H - 1) & (H - 1);
         const uint8_t ph = dither_phase;
         const uint8_t *brow = &bayer[((sy + ph) & 7) * 8];
         const int xsh = (ph >> 3) & 7;
