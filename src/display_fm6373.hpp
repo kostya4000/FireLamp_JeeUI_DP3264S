@@ -91,6 +91,8 @@ private:
     CRGB snap[2][W * H];
     volatile int snap_idx = 0;
     volatile bool snap_ready = false;
+    volatile bool snap_writing = false;
+    portMUX_TYPE snap_mux = portMUX_INITIALIZER_UNLOCKED;
     volatile uint8_t dither_phase = 0;
     volatile int next_row = 0;
 
@@ -196,7 +198,12 @@ private:
         y++;
         if (y >= H) {
             y = 0;
-            if (e->snap_ready) { e->snap_idx = 1 - e->snap_idx; e->snap_ready = false; }
+            portENTER_CRITICAL(&e->snap_mux);
+            if (e->snap_ready && !e->snap_writing) {
+                e->snap_idx = 1 - e->snap_idx;
+                e->snap_ready = false;
+            }
+            portEXIT_CRITICAL(&e->snap_mux);
             e->dither_phase++;
         }
         e->next_row = y;
@@ -246,9 +253,15 @@ private:
 
     void engine_show() override {
         const auto &src = (_active_buff || !backbuff) ? canvas->data() : backbuff->data();
+        portENTER_CRITICAL(&snap_mux);
+        snap_writing = true;
         const int w = 1 - snap_idx;
+        portEXIT_CRITICAL(&snap_mux);
         for (size_t i = 0; i < (size_t)W * H; ++i) snap[w][i] = src[i];
+        portENTER_CRITICAL(&snap_mux);
         snap_ready = true;
+        snap_writing = false;
+        portEXIT_CRITICAL(&snap_mux);
     }
 
 public:

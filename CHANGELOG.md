@@ -4,7 +4,7 @@
  - FM6373 128x64 (1/64 scan, TC7559KB) driver 7: LCD_CAM + GDMA backend, ~104 Hz
  - row engine rebuilt on GDMA `on_trans_eof` (one event per row) with a legacy
    `out_done` fallback; first two rows are preloaded before DMA start
- - full frame precomputed in PSRAM, DMA only copies a ready row from internal RAM
+ - snapshot of the canvas is swapped only at the frame boundary (atomic, no tearing)
  - 8x8 Bayer temporal dithering (64 phases) on the binary FM6373 panel
  - vertical alignment compensated with `sy = y - 5`
  - display starts before Wi-Fi (LCD_CAM must be initialised first)
