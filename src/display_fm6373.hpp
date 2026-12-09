@@ -287,6 +287,20 @@ public:
         for (int pass = 0; pass < 2; ++pass)
             for (int i = 0; i < 47; ++i) { send_config_word(i); delay(2); }
 
+        // Reset the TC7559 row shift register: shift in 64 zeros so no stale
+        // row remains selected when the DMA row engine starts (otherwise the
+        // picture is shifted for the first frames and a stray line stays at
+        // the top edge).
+        gpio_low(M_C);
+        for (int i = 0; i < 64; ++i) {
+            gpio_high(M_B);
+            gpio_high(M_A);
+            delayMicroseconds(2);
+            gpio_low(M_A);
+            gpio_low(M_B);
+            delayMicroseconds(1);
+        }
+
         for (int i = 0; i < 2; ++i)
             row_buf[i] = (uint16_t *)heap_caps_aligned_alloc(64, ROW_WORDS * 2,
                                                              MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
