@@ -235,13 +235,22 @@ private:
         for (int ch = 0; ch < 16; ++ch) {
             for (int chip = 0; chip < CHIPS; ++chip) {
                 const int x = chip * 16 + ch;
-                                const CRGB px = src[(size_t)sy * W + x];
+                // Two RGB lanes drive two adjacent panel rows (y and y+1).
+                const int sy2 = (sy + 1) & (H - 1);
+                const CRGB p1 = src[(size_t)sy * W + x];
+                const CRGB p2 = src[(size_t)sy2 * W + x];
+                const uint8_t *brow2 = &bayer[((sy2 + ph) & 7) * 8];
                 const uint8_t th = brow[(x + xsh) & 7] * 4;
-                const uint8_t r = (uint16_t)px.r * _brt / 255;
-                const uint8_t g = (uint16_t)px.g * _brt / 255;
-                const uint8_t b = (uint16_t)px.b * _brt / 255;
+                const uint8_t r = (uint16_t)p1.r * _brt / 255;
+                const uint8_t g = (uint16_t)p1.g * _brt / 255;
+                const uint8_t b = (uint16_t)p1.b * _brt / 255;
                 const uint16_t lane = (r > th) | (((g > th) ? 1 : 0) << 1) | (((b > th) ? 1 : 0) << 2);
-                const uint16_t v = (uint16_t)(lane | (lane << 3));
+                const uint8_t th2 = brow2[(x + xsh) & 7] * 4;
+                const uint8_t r2 = (uint16_t)p2.r * _brt / 255;
+                const uint8_t g2 = (uint16_t)p2.g * _brt / 255;
+                const uint8_t b2 = (uint16_t)p2.b * _brt / 255;
+                const uint16_t lane2 = (r2 > th2) | (((g2 > th2) ? 1 : 0) << 1) | (((b2 > th2) ? 1 : 0) << 2);
+                const uint16_t v = (uint16_t)((lane & 0x07) | (lane2 << 3));
                 for (int k = 0; k < 16; ++k) *p++ = v | W_OE;
             }
             *p++ = W_OE | W_LAT;
@@ -286,7 +295,7 @@ public:
         next_row = 0;
 
         FM6373Bus::config_t cfg;
-        cfg.bus_freq = 16000000;
+        cfg.bus_freq = 4000000;
         cfg.pin_wr = PIN_CLK;
         cfg.pin_rd = -1;
         cfg.pin_rs = -1;
@@ -315,7 +324,13 @@ public:
         if (backbuff) backbuff->clear();
     }
 
-    uint8_t brightness(uint8_t b) override { _brt = b; return b; }
+    uint8_t brightness(uint8_t b) override {
+#ifdef FM6373_DEMO_TEST
+        _brt = 255; (void)b; return 255;
+#else
+        _brt = b; return b;
+#endif
+    }
 
     void doubleBuffer(bool active) override {
         if (active && !backbuff) {

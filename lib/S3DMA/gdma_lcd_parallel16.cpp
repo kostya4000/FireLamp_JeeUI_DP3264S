@@ -247,7 +247,8 @@
     gdma_connect(dma_chan, GDMA_MAKE_TRIGGER(GDMA_TRIG_PERIPH_LCD, 0));
     static gdma_strategy_config_t strategy_config = {
       .owner_check = false,
-      .auto_update_desc = false
+      .auto_update_desc = false,
+      .eof_till_data_popped = true
     };
     gdma_apply_strategy(dma_chan, &strategy_config);
 

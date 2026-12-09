@@ -7,6 +7,8 @@
  - snapshot of the canvas is swapped only at the frame boundary (atomic, no tearing)
  - 8x8 Bayer temporal dithering (64 phases) on the binary FM6373 panel
  - vertical alignment compensated with `sy = y - 5`
+ - bus clock reduced to 4 MHz (3.3V -> 5V signal integrity); two RGB lanes
+   carry adjacent rows y and y+1; GDMA ``eof_till_data_popped`` enabled
  - display starts before Wi-Fi (LCD_CAM must be initialised first)
  - 16 MB build: cover/OTA + microphone equalizer; 4 MB build: base feature set
 
