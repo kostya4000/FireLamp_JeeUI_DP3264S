@@ -27,18 +27,38 @@ public:
     static constexpr int W = 128;
     static constexpr int H = 64;
 
-private:
-    // pin map (same as DP3264S panel wiring)
-    static constexpr int PIN_R0 = 4, PIN_G0 = 5, PIN_B0 = 6;
-    static constexpr int PIN_R1 = 7, PIN_G1 = 8, PIN_B1 = 9;
-    static constexpr int PIN_CLK = 10, PIN_LAT = 11, PIN_OE = 12;
-    static constexpr int PIN_A = 13, PIN_B = 14, PIN_C = 15;
+public:
+    // Pin map edited in the WebUI (display.json -> hub75 object).
+    struct Pins {
+        int8_t r0{4}, g0{5}, b0{6};
+        int8_t r1{7}, g1{8}, b1{9};
+        int8_t clk{10}, lat{11}, oe{12};
+        int8_t a{13}, b{14}, c{15};
+    };
 
-    static constexpr uint32_t M_R0 = 1u << PIN_R0, M_G0 = 1u << PIN_G0, M_B0 = 1u << PIN_B0;
-    static constexpr uint32_t M_R1 = 1u << PIN_R1, M_G1 = 1u << PIN_G1, M_B1 = 1u << PIN_B1;
-    static constexpr uint32_t M_CLK = 1u << PIN_CLK, M_LAT = 1u << PIN_LAT, M_OE = 1u << PIN_OE;
-    static constexpr uint32_t M_A = 1u << PIN_A, M_B = 1u << PIN_B, M_C = 1u << PIN_C;
-    static constexpr uint32_t RGB_MASK = M_R0 | M_G0 | M_B0 | M_R1 | M_G1 | M_B1;
+private:
+    int PIN_R0 = 4, PIN_G0 = 5, PIN_B0 = 6;
+    int PIN_R1 = 7, PIN_G1 = 8, PIN_B1 = 9;
+    int PIN_CLK = 10, PIN_LAT = 11, PIN_OE = 12;
+    int PIN_A = 13, PIN_B = 14, PIN_C = 15;
+
+    uint32_t M_R0 = 0, M_G0 = 0, M_B0 = 0;
+    uint32_t M_R1 = 0, M_G1 = 0, M_B1 = 0;
+    uint32_t M_CLK = 0, M_LAT = 0, M_OE = 0;
+    uint32_t M_A = 0, M_B = 0, M_C = 0;
+    uint32_t RGB_MASK = 0;
+
+    void set_pins(const Pins &p) {
+        PIN_R0 = p.r0; PIN_G0 = p.g0; PIN_B0 = p.b0;
+        PIN_R1 = p.r1; PIN_G1 = p.g1; PIN_B1 = p.b1;
+        PIN_CLK = p.clk; PIN_LAT = p.lat; PIN_OE = p.oe;
+        PIN_A = p.a; PIN_B = p.b; PIN_C = p.c;
+        M_R0 = 1u << PIN_R0; M_G0 = 1u << PIN_G0; M_B0 = 1u << PIN_B0;
+        M_R1 = 1u << PIN_R1; M_G1 = 1u << PIN_G1; M_B1 = 1u << PIN_B1;
+        M_CLK = 1u << PIN_CLK; M_LAT = 1u << PIN_LAT; M_OE = 1u << PIN_OE;
+        M_A = 1u << PIN_A; M_B = 1u << PIN_B; M_C = 1u << PIN_C;
+        RGB_MASK = M_R0 | M_G0 | M_B0 | M_R1 | M_G1 | M_B1;
+    }
 
     enum : uint16_t {
         W_R0 = 1u << 0, W_G0 = 1u << 1, W_B0 = 1u << 2,
@@ -104,22 +124,22 @@ private:
     bool _active_buff = true;
 
     // ---- bit-bang helpers used only for the FM6373 register init ----
-    inline static uint32_t s_rgb_mask[64]{};
-    inline static bool s_mask_ready = false;
+    uint32_t s_rgb_mask[64]{};
+    bool s_mask_ready = false;
 
     static inline void gpio_high(uint32_t m) { GPIO.out_w1ts = m; }
     static inline void gpio_low(uint32_t m) { GPIO.out_w1tc = m; }
-    static inline void set_rgb(uint8_t v) {
+    inline void set_rgb(uint8_t v) {
         const uint32_t m = s_rgb_mask[v & 0x3f];
         GPIO.out_w1ts = m;
         GPIO.out_w1tc = RGB_MASK & ~m;
     }
-    static inline void pulse_clk() {
+    inline void pulse_clk() {
         GPIO.out_w1ts = M_CLK;
         __asm__ volatile("nop;nop;nop;");
         GPIO.out_w1tc = M_CLK;
     }
-    static void build_rgb_mask() {
+    void build_rgb_mask() {
         if (s_mask_ready) return;
         for (int v = 0; v < 64; ++v) {
             uint32_t m = 0;
@@ -133,22 +153,22 @@ private:
         }
         s_mask_ready = true;
     }
-    static void send_clocks(uint16_t n) {
+    void send_clocks(uint16_t n) {
         gpio_low(RGB_MASK);
         while (n--) pulse_clk();
     }
-    static void send_latches(uint16_t n) {
+    void send_latches(uint16_t n) {
         gpio_low(RGB_MASK);
         gpio_high(M_LAT);
         while (n--) pulse_clk();
         gpio_low(M_LAT);
     }
-    static void send_vsync() {
+    void send_vsync() {
         gpio_low(RGB_MASK);
         pulse_clk();
         send_latches(3);
     }
-    static void send_word_all(uint16_t data, uint8_t latches) {
+    void send_word_all(uint16_t data, uint8_t latches) {
         const int total = CHIPS * 16;
         gpio_low(RGB_MASK);
         gpio_low(M_LAT);
@@ -161,7 +181,7 @@ private:
         gpio_low(M_LAT);
         gpio_low(RGB_MASK);
     }
-    static void send_word_rgb(uint16_t r, uint16_t g, uint16_t b, uint8_t latches) {
+    void send_word_rgb(uint16_t r, uint16_t g, uint16_t b, uint8_t latches) {
         const int total = CHIPS * 16;
         gpio_low(RGB_MASK);
         gpio_low(M_LAT);
@@ -177,7 +197,7 @@ private:
         gpio_low(M_LAT);
         gpio_low(RGB_MASK);
     }
-    static void send_config_word(uint8_t idx) {
+    void send_config_word(uint8_t idx) {
         send_vsync();
         send_clocks(8);
         send_latches(11);
@@ -270,14 +290,15 @@ private:
     }
 
 public:
-    FM6373_DisplayEngine() {
+    explicit FM6373_DisplayEngine(const Pins &pins) {
+        set_pins(pins);
         canvas = std::make_shared<PixelDataBuffer<CRGB>>((size_t)W * H);
         build_rgb_mask();
 
         pinMode(PIN_OE, OUTPUT); digitalWrite(PIN_OE, HIGH);
-        const int pins[] = {PIN_R0, PIN_G0, PIN_B0, PIN_R1, PIN_G1, PIN_B1,
-                            PIN_CLK, PIN_LAT, PIN_A, PIN_B, PIN_C};
-        for (int p : pins) { pinMode(p, OUTPUT); digitalWrite(p, LOW); }
+        const int init_pins[] = {PIN_R0, PIN_G0, PIN_B0, PIN_R1, PIN_G1, PIN_B1,
+                                 PIN_CLK, PIN_LAT, PIN_A, PIN_B, PIN_C};
+        for (int p : init_pins) { pinMode(p, OUTPUT); digitalWrite(p, LOW); }
         gpio_high(M_OE);
         delay(10);
         for (int pass = 0; pass < 2; ++pass)

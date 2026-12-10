@@ -117,7 +117,7 @@ public:
     std::shared_ptr<PixelDataBuffer<CRGB>> canvas;
     std::shared_ptr<PixelDataBuffer<CRGB>> backbuff;
 
-    DP3264S_Ring_DisplayEngine() {
+    explicit DP3264S_Ring_DisplayEngine(const DP3264S_DMA_Pins &pins = DP3264S_DMA_Pins()) {
         canvas = std::make_shared<PixelDataBuffer<CRGB>>((size_t)W * H);
 
         slots = (uint16_t *)heap_caps_aligned_alloc(
@@ -150,6 +150,7 @@ public:
         }
 
         DP3264S_DMA_Bus::Config cfg;
+        cfg.pins = pins;
         cfg.pclk_hz = 5000000;
         char buf[80];
         esp_err_t err = bus.begin(cfg);

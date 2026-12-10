@@ -55,6 +55,40 @@ An object file for LED output devices, backends and buffers
 #define FASTLED_MIN_CURRENT     1000
 #define DEFAULT_I2S_CLOCK_RATE  8000000
 
+namespace {
+
+// Read a HUB75 pin from display.json. Missing or -1 values fall back to the
+// default wiring, so old configs keep working while WebUI values are honored.
+int8_t hub75_pin(const JsonVariantConst &v, int8_t def) {
+    int x = v | (int)def;
+    return (x < 0) ? def : (int8_t)x;
+}
+
+// Reject out-of-range, duplicate or internally used pins (e.g. the LCD PCLK
+// line on GPIO17) before the driver starts and locks up the panel bus.
+bool hub75_pins_valid(const int8_t *pins, size_t n, int8_t internal_pin,
+                      int max_pin = 48) {
+    for (size_t i = 0; i < n; ++i) {
+        if (pins[i] < 0 || pins[i] > max_pin) return false;
+        if (internal_pin >= 0 && pins[i] == internal_pin) return false;
+        for (size_t j = 0; j < i; ++j)
+            if (pins[i] == pins[j]) return false;
+    }
+    return true;
+}
+
+DP3264S_DMA_Pins dp3264s_pins(const Hub75Pins &p) {
+    DP3264S_DMA_Pins d;
+    d.r0 = p.r1; d.g0 = p.g1; d.b0 = p.b1;
+    d.r1 = p.r2; d.g1 = p.g2; d.b1 = p.b2;
+    d.a = p.a; d.b = p.b; d.c = p.c; d.d = p.d;
+    d.clk = p.clk; d.lat = p.lat; d.oe = p.oe;
+    d.pclk = 17;   // LCD_CAM PCLK, not wired to the panel and not in the UI
+    return d;
+}
+
+} // namespace
+
 bool LEDDisplay::start(){
     if (_dengine) return true;   // Overlay engine already running
     LOGI("Display", println, "Starting display");
@@ -62,7 +96,7 @@ bool LEDDisplay::start(){
     JsonDocument doc;
     // если конфиг отсутствует — запускаем нашу панель DP3264S 128x64 на DMA
     if (embuifs::deserializeFile(doc, TCONST_fcfg_display))
-        return _start_dp3264s_dma();
+        return _start_dp3264s_dma(Hub75Pins{});
 
     // Явный dtype имеет приоритет: после переключения типа дисплея в конфиге
     // могут оставаться оба объекта (hub75 и ws2812).
@@ -149,17 +183,35 @@ bool LEDDisplay::_start_hub75(const JsonDocument& doc){
         return false;
     }
 
+    // Pin map comes from the WebUI. Missing/-1 fields keep the historical
+    // DP3264S wiring, so the defaults below are only a fallback.
+    Hub75Pins ui_pins;
+    ui_pins.r1 = hub75_pin(h[T_R1], ui_pins.r1);
+    ui_pins.g1 = hub75_pin(h[T_G1], ui_pins.g1);
+    ui_pins.b1 = hub75_pin(h[T_B1], ui_pins.b1);
+    ui_pins.r2 = hub75_pin(h[T_R2], ui_pins.r2);
+    ui_pins.g2 = hub75_pin(h[T_G2], ui_pins.g2);
+    ui_pins.b2 = hub75_pin(h[T_B2], ui_pins.b2);
+    ui_pins.a  = hub75_pin(h[T_A],  ui_pins.a);
+    ui_pins.b  = hub75_pin(h[T_B],  ui_pins.b);
+    ui_pins.c  = hub75_pin(h[T_C],  ui_pins.c);
+    ui_pins.d  = hub75_pin(h[T_D],  ui_pins.d);
+    ui_pins.e  = (int8_t)(h[T_E] | -1);
+    ui_pins.clk = hub75_pin(h[T_CLK], ui_pins.clk);
+    ui_pins.oe  = hub75_pin(h[T_OE],  ui_pins.oe);
+    ui_pins.lat = hub75_pin(h[T_LAT], ui_pins.lat);
+
     // IDs 0..5 are the original MatrixPanel_I2S_DMA drivers. ID 6 was the
     // DP3264S bit-bang backend and is no longer built; old configs are
     // migrated to the DMA backend so the panel does not stay dark.
     const int driver = h[T_shift_drv] | 0;
     if (driver == 6) {
         LOGW(T_Display, println, "DP3264S bit-bang driver removed, using DMA driver 8");
-        return _start_dp3264s_dma();
+        return _start_dp3264s_dma(ui_pins);
     }
-    if (driver == 7) return _start_fm6373();
-    if (driver == 8) return _start_dp3264s_dma();
-    if (driver == 9) return _start_dp3264s_ring();
+    if (driver == 7) return _start_fm6373(ui_pins);
+    if (driver == 8) return _start_dp3264s_dma(ui_pins);
+    if (driver == 9) return _start_dp3264s_ring(ui_pins);
 
 #ifndef LEDFB_WITH_HUB75_I2S
     LOGE(T_Display, println, "HUB75 I2S backend is disabled in build flags");
@@ -227,16 +279,32 @@ bool LEDDisplay::_start_hub75(const JsonDocument& doc){
 #endif
 }
 
-bool LEDDisplay::_start_fm6373() {
+bool LEDDisplay::_start_fm6373(const Hub75Pins &p) {
     if (_dengine) return false;
+
+    FM6373_DisplayEngine::Pins fp;
+    fp.r0 = p.r1; fp.g0 = p.g1; fp.b0 = p.b1;
+    fp.r1 = p.r2; fp.g1 = p.g2; fp.b1 = p.b2;
+    fp.clk = p.clk; fp.lat = p.lat; fp.oe = p.oe;
+    fp.a = p.a; fp.b = p.b; fp.c = p.c;
+
+    const int8_t used[] = {fp.r0, fp.g0, fp.b0, fp.r1, fp.g1, fp.b1,
+                           fp.a, fp.b, fp.c, fp.clk, fp.lat, fp.oe};
+    if (!hub75_pins_valid(used, sizeof(used), -1, 31)) {
+        LOGE(T_Display, println, "FM6373: invalid or duplicate HUB75 pins (GPIO 0..31)");
+        return false;
+    }
 
     _etype = engine_t::hub75;
     constexpr uint16_t w = 128;
     constexpr uint16_t h = 64;
     tiles.setTileDimensions(w, h, 1, 1);
 
-    LOGI(T_Display, printf, "starting FM6373 DMA engine %ux%u\n", w, h);
-    _dengine = new FM6373_DisplayEngine();
+    LOGI(T_Display, printf,
+         "starting FM6373 DMA engine %ux%u pins R1=%d G1=%d B1=%d R2=%d G2=%d B2=%d CLK=%d LAT=%d OE=%d A=%d B=%d C=%d\n",
+         w, h, fp.r0, fp.g0, fp.b0, fp.r1, fp.g1, fp.b1,
+         fp.clk, fp.lat, fp.oe, fp.a, fp.b, fp.c);
+    _dengine = new FM6373_DisplayEngine(fp);
     _canvas = std::make_shared<LedFB<CRGB>>(
         w, h, _dengine->getBuffer());
     _gfx = std::make_shared<LedFB_GFX>(_canvas);
@@ -244,16 +312,27 @@ bool LEDDisplay::_start_fm6373() {
     return true;
 }
 
-bool LEDDisplay::_start_dp3264s_dma() {
+bool LEDDisplay::_start_dp3264s_dma(const Hub75Pins &p) {
     if (_dengine) return false;
+
+    const DP3264S_DMA_Pins dp = dp3264s_pins(p);
+    const int8_t used[] = {dp.r0, dp.g0, dp.b0, dp.r1, dp.g1, dp.b1,
+                           dp.a, dp.b, dp.c, dp.d, dp.clk, dp.lat, dp.oe};
+    if (!hub75_pins_valid(used, sizeof(used), dp.pclk)) {
+        LOGE(T_Display, println, "DP3264S DMA: invalid or duplicate HUB75 pins");
+        return false;
+    }
 
     _etype = engine_t::hub75;
     constexpr uint16_t w = 128;
     constexpr uint16_t h = 64;
     tiles.setTileDimensions(w, h, 1, 1);
 
-    LOGI(T_Display, printf, "starting DP3264S DMA engine %ux%u\n", w, h);
-    auto *eng = new DP3264S_DMA_DisplayEngine();
+    LOGI(T_Display, printf,
+         "starting DP3264S DMA engine %ux%u pins R1=%d G1=%d B1=%d R2=%d G2=%d B2=%d CLK=%d LAT=%d OE=%d A=%d B=%d C=%d D=%d PCLK=%d\n",
+         w, h, dp.r0, dp.g0, dp.b0, dp.r1, dp.g1, dp.b1,
+         dp.clk, dp.lat, dp.oe, dp.a, dp.b, dp.c, dp.d, dp.pclk);
+    auto *eng = new DP3264S_DMA_DisplayEngine(dp);
     if (!eng->ready()) {
         delete eng;
         LOGE(T_Display, println, "DP3264S DMA init failed (PSRAM/LCD_CAM)");
@@ -267,20 +346,30 @@ bool LEDDisplay::_start_dp3264s_dma() {
     return true;
 }
 
-bool LEDDisplay::_start_dp3264s_ring() {
+bool LEDDisplay::_start_dp3264s_ring(const Hub75Pins &p) {
     if (_dengine) return false;
+
+    const DP3264S_DMA_Pins dp = dp3264s_pins(p);
+    const int8_t used[] = {dp.r0, dp.g0, dp.b0, dp.r1, dp.g1, dp.b1,
+                           dp.a, dp.b, dp.c, dp.d, dp.clk, dp.lat, dp.oe};
+    if (!hub75_pins_valid(used, sizeof(used), dp.pclk)) {
+        LOGE(T_Display, println, "DP3264S ring: invalid or duplicate HUB75 pins");
+        return false;
+    }
 
     _etype = engine_t::hub75;
     constexpr uint16_t w = 128;
     constexpr uint16_t h = 64;
     tiles.setTileDimensions(w, h, 1, 1);
 
-    LOGI(T_Display, printf, "starting DP3264S continuous DMA engine %ux%u\n", w, h);
-    auto *eng = new DP3264S_Ring_DisplayEngine();
+    LOGI(T_Display, printf,
+         "starting DP3264S continuous DMA engine %ux%u CLK=%d LAT=%d OE=%d A=%d B=%d C=%d D=%d\n",
+         w, h, dp.clk, dp.lat, dp.oe, dp.a, dp.b, dp.c, dp.d);
+    auto *eng = new DP3264S_Ring_DisplayEngine(dp);
     if (!eng->ready()) {
         delete eng;
         LOGE(T_Display, println, "DP3264S ring DMA init failed, fallback to driver 8");
-        return _start_dp3264s_dma();
+        return _start_dp3264s_dma(p);
     }
     _dengine = eng;
     _canvas = std::make_shared<LedFB<CRGB>>(

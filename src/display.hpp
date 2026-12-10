@@ -82,6 +82,15 @@ struct TextBitMapCfg {
     overlay_cb_t cb{};
 };
 
+// HUB75 pin map edited in the WebUI (display.json -> hub75 object).
+// Defaults match the DP3264S 128x64 wiring used by this fork.
+struct Hub75Pins {
+    int8_t r1{4}, g1{5}, b1{6};
+    int8_t r2{7}, g2{8}, b2{9};
+    int8_t a{13}, b{14}, c{15}, d{16}, e{-1};
+    int8_t clk{10}, oe{12}, lat{11};
+};
+
 // My LED engine controller
 class LEDDisplay {
 
@@ -120,9 +129,9 @@ class LEDDisplay {
     bool _start_rmt(const JsonDocument& doc);
     bool _start_rmt_engine();
     bool _start_hub75(const JsonDocument& doc);
-    bool _start_dp3264s_dma();
-    bool _start_dp3264s_ring();
-    bool _start_fm6373();
+    bool _start_dp3264s_dma(const Hub75Pins &pins);
+    bool _start_dp3264s_ring(const Hub75Pins &pins);
+    bool _start_fm6373(const Hub75Pins &pins);
 
 public:
 
