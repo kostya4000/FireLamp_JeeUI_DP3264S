@@ -260,8 +260,9 @@ esp_err_t DP3264S_DMA_Bus::start_loop(void *slot0, size_t slot_stride_bytes,
 
     _loop_frame = 0;
     static gdma_tx_event_callbacks_t tx_cbs = { .on_trans_eof = loop_eof_cb };
-    if (gdma_register_tx_event_callbacks(_dma_chan, &tx_cbs, this) != ESP_OK)
-        return ESP_FAIL;
+    // The EOF callback is only used to expose frameIndex(); some IDF/channel
+    // combinations reject it (ESP_FAIL). The circular DMA works without it.
+    (void)gdma_register_tx_event_callbacks(_dma_chan, &tx_cbs, this);
 
     _dev->lcd_user.lcd_start = 0;
     esp_err_t ret = gdma_reset(_dma_chan);

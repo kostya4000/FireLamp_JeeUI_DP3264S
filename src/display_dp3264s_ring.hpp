@@ -25,6 +25,18 @@
 #include "ledfb_esp32.hpp"
 #include "dp3264s_dma_bus.h"
 #include "dp3264s_stream.h"
+#include <esp_log.h>
+#include <esp_timer.h>
+#include <LittleFS.h>
+
+#ifndef DP3264S_RING_STATIC_TEST
+#define DP3264S_RING_STATIC_TEST 0
+#endif
+
+static inline void dp3264s_ring_status(const char *msg) {
+    File f = LittleFS.open("/ring_status.txt", "w");
+    if (f) { f.print(msg); f.close(); }
+}
 
 class DP3264S_Ring_DisplayEngine : public DisplayEngine<CRGB> {
     static constexpr int W = 128, H = 64;
@@ -64,9 +76,15 @@ class DP3264S_Ring_DisplayEngine : public DisplayEngine<CRGB> {
             memcpy(e->build_frame, e->frame, sizeof(e->frame));
             e->frame_mtx.unlock();
 
-            // The DMA is in slot frameIndex(); build two slots ahead so it
-            // cannot reach the slot while we are writing it.
-            const int target = (int)((e->bus.frameIndex() + 2) % SLOTS);
+            // Build two frame slots ahead of the DMA. The EOF callback may be
+            // unavailable, so derive the slot from the wall clock and PCLK.
+            const uint32_t frame_us = e->frame_bytes
+                ? (uint32_t)(((uint64_t)(e->frame_bytes / 2) * 1000000ULL) /
+                             e->bus.pclkHz())
+                : 40000u;
+            const uint32_t fi = (uint32_t)(esp_timer_get_time() /
+                                           (frame_us ? frame_us : 1u));
+            const int target = (int)((fi + 2) % SLOTS);
             uint16_t *dst = e->slots + (size_t)target * SLOT_WORDS;
             const size_t n = dp3264s_build_stream(e->build_frame, dst,
                                                  SLOT_WORDS, e->cfg_index);
@@ -104,16 +122,28 @@ public:
 
         slots = (uint16_t *)heap_caps_aligned_alloc(
             64, SLOTS * SLOT_WORDS * sizeof(uint16_t), MALLOC_CAP_SPIRAM);
-        if (!slots) return;
+        if (!slots) { dp3264s_ring_status("slot alloc failed"); ESP_LOGE("dp3264s_ring", "slot alloc failed"); return; }
         memset(slots, 0, SLOTS * SLOT_WORDS * sizeof(uint16_t));
 
-        // Pre-build black frames into every slot; the DMA starts immediately.
+        // Pre-build frames into every slot; the DMA starts immediately.
+#if DP3264S_RING_STATIC_TEST
+        for (int y = 0; y < H; ++y) {
+            for (int x = 0; x < W; ++x) {
+                static const uint16_t bars[8] = {
+                    0xF800, 0x0000, 0x07E0, 0x0000,
+                    0x001F, 0x0000, 0xF800, 0x0000
+                };
+                build_frame[y * W + x] = bars[(x >> 4) & 7];
+            }
+        }
+#else
         memset(build_frame, 0, sizeof(build_frame));
+#endif
         for (int i = 0; i < SLOTS; ++i) {
             uint16_t *dst = slots + (size_t)i * SLOT_WORDS;
             const size_t n = dp3264s_build_stream(build_frame, dst, SLOT_WORDS,
                                                   cfg_index);
-            if (!n) return;
+            if (!n) { dp3264s_ring_status("build failed"); ESP_LOGE("dp3264s_ring", "build failed"); return; }
             frame_bytes = n * 2;
             esp_cache_msync(dst, (n * 2 + 63u) & ~63u,
                             ESP_CACHE_MSYNC_FLAG_DIR_C2M);
@@ -121,14 +151,32 @@ public:
 
         DP3264S_DMA_Bus::Config cfg;
         cfg.pclk_hz = 5000000;
-        if (bus.begin(cfg) != ESP_OK) return;
-        if (bus.start_loop(slots, SLOT_WORDS * sizeof(uint16_t), frame_bytes,
-                           SLOTS) != ESP_OK) return;
+        char buf[80];
+        esp_err_t err = bus.begin(cfg);
+        if (err != ESP_OK) {
+            snprintf(buf, sizeof buf, "bus begin err=%d", (int)err);
+            dp3264s_ring_status(buf);
+            ESP_LOGE("dp3264s_ring", "%s", buf);
+            return;
+        }
+        err = bus.start_loop(slots, SLOT_WORDS * sizeof(uint16_t), frame_bytes,
+                             SLOTS);
+        if (err != ESP_OK) {
+            snprintf(buf, sizeof buf, "start_loop err=%d", (int)err);
+            dp3264s_ring_status(buf);
+            ESP_LOGE("dp3264s_ring", "%s", buf);
+            return;
+        }
+        snprintf(buf, sizeof buf, "ready frame=%u", (unsigned)frame_bytes);
+        dp3264s_ring_status(buf);
+        ESP_LOGI("dp3264s_ring", "%s", buf);
 
         _ready = true;
+#if !DP3264S_RING_STATIC_TEST
         if (xTaskCreatePinnedToCore(builderTask, "dp3264s_ring", 4096, this, 1,
                                     &builder, 0) != pdPASS)
             _ready = false;
+#endif
     }
 
     ~DP3264S_Ring_DisplayEngine() {

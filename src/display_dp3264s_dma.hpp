@@ -46,7 +46,9 @@ class DP3264S_DMA_DisplayEngine : public DisplayEngine<CRGB> {
 public:
     DP3264S_DMA_DisplayEngine() {
         canvas = std::make_shared<PixelDataBuffer<CRGB>>((size_t)W * H);
-        if (panel.begin()) {
+        // Keep the DMA worker tasks away from core 0 (Wi-Fi/PHY). Network
+        // activity was preempting the sender and causing the 3-second gap.
+        if (panel.begin(DP3264S_DMA::Pins(), 5000000, 1)) {
             panel.setBrightness(255);
         }
     }

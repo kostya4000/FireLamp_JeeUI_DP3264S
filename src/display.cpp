@@ -293,8 +293,8 @@ bool LEDDisplay::_start_dp3264s_ring() {
     auto *eng = new DP3264S_Ring_DisplayEngine();
     if (!eng->ready()) {
         delete eng;
-        LOGE(T_Display, println, "DP3264S ring DMA init failed (PSRAM/LCD_CAM)");
-        return false;
+        LOGE(T_Display, println, "DP3264S ring DMA init failed, fallback to driver 8");
+        return _start_dp3264s_dma();
     }
     _dengine = eng;
     _canvas = std::make_shared<LedFB<CRGB>>(

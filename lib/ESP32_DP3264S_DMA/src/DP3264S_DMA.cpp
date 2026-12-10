@@ -136,18 +136,23 @@ void DP3264S_DMA::builderTask(void *arg) {
             continue;
         }
 
+        // One frame per transfer. DMA tasks live on core 1, away from
+        // Wi-Fi; this keeps the full frame rate without duplicated frames.
         e->_frameMtx.lock();
-        const size_t n = dp3264s_build_stream(e->_frame, e->slot(idx),
-                                              SLOT_WORDS, e->_cfg);
+        memcpy(e->_build_a, e->_frame, sizeof(e->_frame));
         e->_frameMtx.unlock();
 
-        if (n) flushSlot(e->slot(idx), n * 2);
+        uint16_t *dst = e->slot(idx);
+        const size_t n = dp3264s_build_stream(e->_build_a, dst,
+                                              SLOT_WORDS, e->_cfg);
+        if (n) flushSlot(dst, n * 2);
 
         {
             std::lock_guard<std::mutex> lock(e->_slotMtx);
             e->_words[idx] = n;
             e->_state[idx] = n ? 2 : 0;
         }
+        e->_built_seq = e->_frame_seq;
     }
 }
 
