@@ -51,10 +51,9 @@ Copyright © 2020 Dmytro Korniienko (kDn)
 // restores LED fb config from file
 void led_fb_setup();
 
-// Reads /display.json before the display is started. FM6373 (driver 7) needs
-// the LCD_CAM peripheral initialised before the Wi-Fi/PHY stack. The DP3264S
-// bit-bang driver (driver 6) must start after Wi-Fi, as in 4.2.5 — starting it
-// early causes the left half of the DP3264S panel to jump.
+// Reads /display.json before the display is started. DMA backends (FM6373
+// driver 7, DP3264S DMA drivers 8/9) need the LCD_CAM peripheral initialised
+// before the Wi-Fi/PHY stack.
 static bool display_needs_early_start() {
     File f = LittleFS.open("/display.json", "r");
     if (!f) return false;
@@ -64,7 +63,8 @@ static bool display_needs_early_start() {
     if (err) return false;
     const int drv = doc["hub75"]["driver"] | -1;
     // All DMA backends need LCD_CAM initialised before the Wi-Fi/PHY stack.
-    return drv == 7 || drv == 8 || drv == 9;
+    // Driver 6 is the removed bit-bang ID; it is migrated to DMA at start.
+    return drv == 6 || drv == 7 || drv == 8 || drv == 9;
 }
 
 
@@ -93,9 +93,8 @@ void setup() {
     //evt::debug();
 
     set_static_http_handlers();
-    // Mount FS early so the display config can be inspected. FM6373 (driver 7)
-    // starts before Wi-Fi because LCD_CAM must be initialised before the
-    // Wi-Fi/PHY stack. DP3264S (driver 6) starts after Wi-Fi, as in 4.2.5.
+    // Mount FS early so the display config can be inspected. DMA backends start
+    // before Wi-Fi because LCD_CAM must be initialised before the Wi-Fi/PHY stack.
     LittleFS.begin(true);
     const bool early_display = display_needs_early_start();
     if (early_display) display.start();

@@ -44,7 +44,6 @@ An object file for LED output devices, backends and buffers
 #include "devices.h"
 #include "embuifs.hpp"
 #include "char_const.h"
-#include "display_dp3264s.hpp"
 #include "display_dp3264s_dma.hpp"
 #include "display_dp3264s_ring.hpp"
 #include "display_fm6373.hpp"
@@ -61,9 +60,9 @@ bool LEDDisplay::start(){
     LOGI("Display", println, "Starting display");
 
     JsonDocument doc;
-    // если конфиг отсутствует — запускаем нашу панель DP3264S 128x64 по умолчанию
+    // если конфиг отсутствует — запускаем нашу панель DP3264S 128x64 на DMA
     if (embuifs::deserializeFile(doc, TCONST_fcfg_display))
-        return _start_dp3264s();
+        return _start_dp3264s_dma();
 
     // Явный dtype имеет приоритет: после переключения типа дисплея в конфиге
     // могут оставаться оба объекта (hub75 и ws2812).
@@ -150,10 +149,14 @@ bool LEDDisplay::_start_hub75(const JsonDocument& doc){
         return false;
     }
 
-    // Driver ID 6 is this project's DP3264S bit-bang driver. IDs 0..5 are
-    // the original MatrixPanel_I2S_DMA drivers exposed by the existing UI.
+    // IDs 0..5 are the original MatrixPanel_I2S_DMA drivers. ID 6 was the
+    // DP3264S bit-bang backend and is no longer built; old configs are
+    // migrated to the DMA backend so the panel does not stay dark.
     const int driver = h[T_shift_drv] | 0;
-    if (driver == 6) return _start_dp3264s();
+    if (driver == 6) {
+        LOGW(T_Display, println, "DP3264S bit-bang driver removed, using DMA driver 8");
+        return _start_dp3264s_dma();
+    }
     if (driver == 7) return _start_fm6373();
     if (driver == 8) return _start_dp3264s_dma();
     if (driver == 9) return _start_dp3264s_ring();
@@ -234,23 +237,6 @@ bool LEDDisplay::_start_fm6373() {
 
     LOGI(T_Display, printf, "starting FM6373 DMA engine %ux%u\n", w, h);
     _dengine = new FM6373_DisplayEngine();
-    _canvas = std::make_shared<LedFB<CRGB>>(
-        w, h, _dengine->getBuffer());
-    _gfx = std::make_shared<LedFB_GFX>(_canvas);
-    brightness(_brt);
-    return true;
-}
-
-bool LEDDisplay::_start_dp3264s() {
-    if (_dengine) return false;
-
-    _etype = engine_t::hub75;
-    constexpr uint16_t w = 128;
-    constexpr uint16_t h = 64;
-    tiles.setTileDimensions(w, h, 1, 1);
-
-    LOGI(T_Display, printf, "starting DP3264S bit-bang engine %ux%u\n", w, h);
-    _dengine = new DP3264S_DisplayEngine(w, h);
     _canvas = std::make_shared<LedFB<CRGB>>(
         w, h, _dengine->getBuffer());
     _gfx = std::make_shared<LedFB_GFX>(_canvas);
