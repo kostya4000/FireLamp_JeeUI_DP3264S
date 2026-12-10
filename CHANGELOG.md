@@ -1,5 +1,12 @@
 # Change Log
 
+## 4.2.7
+ - fix DP3264S: start the display after Wi-Fi again, as in 4.2.5; starting the
+   bit-bang DP3264S driver before the Wi-Fi/PHY stack caused the left half of
+   the panel to jump
+ - early display start is now conditional: only FM6373 (driver 7) starts before
+   Wi-Fi, because LCD_CAM must be initialised before the Wi-Fi/PHY stack
+
 ## 4.2.6
  - FM6373 128x64 (1/64 scan, TC7559KB) driver 7: LCD_CAM + GDMA backend, ~104 Hz
  - row engine rebuilt on GDMA `on_trans_eof` (one event per row) with a legacy

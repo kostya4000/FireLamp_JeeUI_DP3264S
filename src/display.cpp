@@ -45,6 +45,8 @@ An object file for LED output devices, backends and buffers
 #include "embuifs.hpp"
 #include "char_const.h"
 #include "display_dp3264s.hpp"
+#include "display_dp3264s_dma.hpp"
+#include "display_dp3264s_ring.hpp"
 #include "display_fm6373.hpp"
 #include "display_fm6373_bb.hpp"
 #include "display_hub75_i2s.hpp"
@@ -153,6 +155,8 @@ bool LEDDisplay::_start_hub75(const JsonDocument& doc){
     const int driver = h[T_shift_drv] | 0;
     if (driver == 6) return _start_dp3264s();
     if (driver == 7) return _start_fm6373();
+    if (driver == 8) return _start_dp3264s_dma();
+    if (driver == 9) return _start_dp3264s_ring();
 
 #ifndef LEDFB_WITH_HUB75_I2S
     LOGE(T_Display, println, "HUB75 I2S backend is disabled in build flags");
@@ -247,6 +251,52 @@ bool LEDDisplay::_start_dp3264s() {
 
     LOGI(T_Display, printf, "starting DP3264S bit-bang engine %ux%u\n", w, h);
     _dengine = new DP3264S_DisplayEngine(w, h);
+    _canvas = std::make_shared<LedFB<CRGB>>(
+        w, h, _dengine->getBuffer());
+    _gfx = std::make_shared<LedFB_GFX>(_canvas);
+    brightness(_brt);
+    return true;
+}
+
+bool LEDDisplay::_start_dp3264s_dma() {
+    if (_dengine) return false;
+
+    _etype = engine_t::hub75;
+    constexpr uint16_t w = 128;
+    constexpr uint16_t h = 64;
+    tiles.setTileDimensions(w, h, 1, 1);
+
+    LOGI(T_Display, printf, "starting DP3264S DMA engine %ux%u\n", w, h);
+    auto *eng = new DP3264S_DMA_DisplayEngine();
+    if (!eng->ready()) {
+        delete eng;
+        LOGE(T_Display, println, "DP3264S DMA init failed (PSRAM/LCD_CAM)");
+        return false;
+    }
+    _dengine = eng;
+    _canvas = std::make_shared<LedFB<CRGB>>(
+        w, h, _dengine->getBuffer());
+    _gfx = std::make_shared<LedFB_GFX>(_canvas);
+    brightness(_brt);
+    return true;
+}
+
+bool LEDDisplay::_start_dp3264s_ring() {
+    if (_dengine) return false;
+
+    _etype = engine_t::hub75;
+    constexpr uint16_t w = 128;
+    constexpr uint16_t h = 64;
+    tiles.setTileDimensions(w, h, 1, 1);
+
+    LOGI(T_Display, printf, "starting DP3264S continuous DMA engine %ux%u\n", w, h);
+    auto *eng = new DP3264S_Ring_DisplayEngine();
+    if (!eng->ready()) {
+        delete eng;
+        LOGE(T_Display, println, "DP3264S ring DMA init failed (PSRAM/LCD_CAM)");
+        return false;
+    }
+    _dengine = eng;
     _canvas = std::make_shared<LedFB<CRGB>>(
         w, h, _dengine->getBuffer());
     _gfx = std::make_shared<LedFB_GFX>(_canvas);

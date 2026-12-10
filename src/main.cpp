@@ -51,6 +51,22 @@ Copyright © 2020 Dmytro Korniienko (kDn)
 // restores LED fb config from file
 void led_fb_setup();
 
+// Reads /display.json before the display is started. FM6373 (driver 7) needs
+// the LCD_CAM peripheral initialised before the Wi-Fi/PHY stack. The DP3264S
+// bit-bang driver (driver 6) must start after Wi-Fi, as in 4.2.5 — starting it
+// early causes the left half of the DP3264S panel to jump.
+static bool display_needs_early_start() {
+    File f = LittleFS.open("/display.json", "r");
+    if (!f) return false;
+    JsonDocument doc;
+    DeserializationError err = deserializeJson(doc, f);
+    f.close();
+    if (err) return false;
+    const int drv = doc["hub75"]["driver"] | -1;
+    // All DMA backends need LCD_CAM initialised before the Wi-Fi/PHY stack.
+    return drv == 7 || drv == 8 || drv == 9;
+}
+
 
 // Arduino setup
 void setup() {
@@ -77,11 +93,12 @@ void setup() {
     //evt::debug();
 
     set_static_http_handlers();
-    // Mount FS early and start the display BEFORE Wi-Fi: LCD_CAM must be
-    // initialised before the Wi-Fi/PHY stack, otherwise the DMA engine does
-    // not run (verified with an isolated test firmware).
+    // Mount FS early so the display config can be inspected. FM6373 (driver 7)
+    // starts before Wi-Fi because LCD_CAM must be initialised before the
+    // Wi-Fi/PHY stack. DP3264S (driver 6) starts after Wi-Fi, as in 4.2.5.
     LittleFS.begin(true);
-    display.start();
+    const bool early_display = display_needs_early_start();
+    if (early_display) display.start();
 
     //  *** EmbUI ***
     // Инициализируем EmbUI фреймворк - загружаем конфиг, запускаем WiFi и все зависимые от него службы
@@ -91,6 +108,8 @@ void setup() {
 
     // register EmbUI action callbacks
     embui_actions_register();
+
+    if (!early_display) display.start();
 
     // Load tm1637 if enabled
     tm1637_setup();
