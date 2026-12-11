@@ -167,7 +167,8 @@ void set_ledstrip(Interface *interf, JsonVariantConst data, const char* action){
 
         // save new led strip config to file
         serializeJson(doc, Serial);
-        embuifs::serialize2file(doc, TCONST_fcfg_display);
+        if (!embuifs::serialize2file(doc, TCONST_fcfg_display))
+            LOGE(T_WebUI, println, "failed to save /display.json (LittleFS?)");
     }
 
     // if we are in hub75 mode, than need a reboot to load ws2812 engine
@@ -246,7 +247,8 @@ void set_hub75(Interface *interf, JsonVariantConst data, const char* action){
         dst.remove(T_display_type);
 
         // save new led strip config to file
-        embuifs::serialize2file(doc, TCONST_fcfg_display);
+        if (!embuifs::serialize2file(doc, TCONST_fcfg_display))
+            LOGE(T_WebUI, println, "failed to save /display.json (LittleFS?)");
     }
 
     if (interf) basicui::page_system_settings(interf, {}, NULL);

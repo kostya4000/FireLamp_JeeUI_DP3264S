@@ -27,6 +27,8 @@ platform = env.PioPlatform()
 import os
 import sys
 import csv
+import glob
+import shutil
 import subprocess
 from os.path import join
 from genericpath import exists
@@ -81,19 +83,38 @@ flash_size_from_esp, flash_size_was_overridden = esp32_detect_flashsize()
 def esp32_build_filesystem(fs_size):
     #files = env.GetProjectOption("custom_files_upload").splitlines()
     filesystem_dir = env.subst("$PROJECT_DATA_DIR")
+    tmp_dir = None
+    # Huidu HD-WF2 needs its own 64x32/pins profile instead of the project's
+    # default display.json. Overlay it on a temporary copy of data/ so the
+    # repository's data dir stays untouched.
+    if env.subst("$PIOENV") == "hdwf2":
+        profile_dir = join(env.subst("$PROJECT_DIR"), "profiles", "hu-wf2")
+        if os.path.isdir(profile_dir):
+            tmp_dir = join(env.subst("$BUILD_DIR"), "hu-wf2-data")
+            if os.path.exists(tmp_dir):
+                shutil.rmtree(tmp_dir)
+            shutil.copytree(filesystem_dir, tmp_dir)
+            for fn in glob.glob(join(profile_dir, "*.json")):
+                shutil.copy(fn, tmp_dir)
+            filesystem_dir = tmp_dir
+            print("Huidu profile overlaid from", profile_dir)
     #if not os.path.exists(filesystem_dir):
     #    os.makedirs(filesystem_dir)
     print("Creating %dKiB filesystem with content:" % (int(fs_size, 0)/1024) )
     if not os.listdir(filesystem_dir):
         print("No files added -> will NOT create littlefs.bin and NOT overwrite fs partition!")
         return False
-    # this does not work on GitHub, results in 'mklittlefs: No such file or directory'
-    #tool =  env.subst(env["MKFSTOOL"])
     tool =  env.subst(env["PROJECT_PACKAGES_DIR"]) + "/tool-mklittlefs/mklittlefs"
+    if not exists(tool):
+        tool = env.subst("$MKFSTOOL")
     print("Running command: %s -c %s -s %s %s" % (tool,filesystem_dir,fs_size,join(env.subst("$BUILD_DIR"),"littlefs.bin")))
     cmd = (tool,"-c",filesystem_dir,"-s",fs_size,join(env.subst("$BUILD_DIR"),"littlefs.bin"))
     returncode = subprocess.call(cmd, shell=False)
-    # print(returncode)
+    if tmp_dir and os.path.exists(tmp_dir):
+        shutil.rmtree(tmp_dir)
+    if returncode != 0:
+        print("mklittlefs failed with code", returncode)
+        return False
     return True
 
 def esp32_create_combined_bin(source, target, env):

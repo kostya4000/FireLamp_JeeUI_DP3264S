@@ -95,7 +95,8 @@ void setup() {
     set_static_http_handlers();
     // Mount FS early so the display config can be inspected. DMA backends start
     // before Wi-Fi because LCD_CAM must be initialised before the Wi-Fi/PHY stack.
-    LittleFS.begin(true);
+    if (!LittleFS.begin(true))
+        LOGE(T_Main, println, "LittleFS mount failed - settings will not persist");
     const bool early_display = display_needs_early_start();
     if (early_display) display.start();
 
