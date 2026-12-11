@@ -97,7 +97,8 @@ body {
   padding: 0 !important;
 }
 
-/* поля ввода/списки — обычным шрифтом, чтобы длинные подписи помещались */
+/* поля ввода/подписи/списки — обычным шрифтом, чтобы длинные строки помещались */
+.pure-g [class*=pure-u] label,
 .pure-g [class*=pure-u] select,
 .pure-g [class*=pure-u] option,
 .pure-g [class*=pure-u] input,
