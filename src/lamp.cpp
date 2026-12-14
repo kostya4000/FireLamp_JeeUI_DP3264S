@@ -84,6 +84,13 @@ void Lamp::lamp_init(){
     handle->get_item(V_lampFlags, opts.pack);
     handle->get_item(T_bright, globalBrightness);
     handle->get_item(V_dev_brtscale, _brightnessScale);
+    // The WebUI brightness slider is 0..20. Any other scale makes the top of
+    // the slider saturate (e.g. scale=7 -> values 7..20 all map to max).
+    // Normalize it once so the slider always has its full range.
+    if (_brightnessScale != DEF_BRT_SCALE) {
+        LOGW(T_lamp, printf, "brightness scale %u -> %u\n", _brightnessScale, (unsigned)DEF_BRT_SCALE);
+        setBrightnessScale(DEF_BRT_SCALE);
+    }
     // restore demo time
     handle->get_item(T_DemoTime, demoTime);
   } else {
