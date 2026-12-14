@@ -77,6 +77,29 @@ bool hub75_pins_valid(const int8_t *pins, size_t n, int8_t internal_pin,
     return true;
 }
 
+// Read the HUB75 pin map + FM6373 clock from display.json.
+void hub75_read_pins(const JsonDocument &doc, Hub75Pins &p) {
+    const JsonVariantConst h = doc[T_hub75];
+    if (h.isNull()) return;
+    p.r1 = hub75_pin(h[T_R1], p.r1);
+    p.g1 = hub75_pin(h[T_G1], p.g1);
+    p.b1 = hub75_pin(h[T_B1], p.b1);
+    p.r2 = hub75_pin(h[T_R2], p.r2);
+    p.g2 = hub75_pin(h[T_G2], p.g2);
+    p.b2 = hub75_pin(h[T_B2], p.b2);
+    p.a  = hub75_pin(h[T_A],  p.a);
+    p.b  = hub75_pin(h[T_B],  p.b);
+    p.c  = hub75_pin(h[T_C],  p.c);
+    p.d  = hub75_pin(h[T_D],  p.d);
+    p.e  = (int8_t)(h[T_E] | -1);
+    p.clk = hub75_pin(h[T_CLK], p.clk);
+    p.oe  = hub75_pin(h[T_OE],  p.oe);
+    p.lat = hub75_pin(h[T_LAT], p.lat);
+    p.fmclk = (uint32_t)(h[T_fmclk] | 1600) * 1000;
+    if (p.fmclk < 500000)  p.fmclk = 500000;
+    if (p.fmclk > 5000000) p.fmclk = 5000000;
+}
+
 DP3264S_DMA_Pins dp3264s_pins(const Hub75Pins &p) {
     DP3264S_DMA_Pins d;
     d.r0 = p.r1; d.g0 = p.g1; d.b0 = p.b1;
@@ -92,6 +115,20 @@ DP3264S_DMA_Pins dp3264s_pins(const Hub75Pins &p) {
 bool LEDDisplay::start(){
     if (_dengine) return true;   // Overlay engine already running
     LOGI("Display", println, "Starting display");
+
+#ifdef FM6373_DEFAULT_DRIVER
+    // Dedicated FM6373 build: driver is fixed, pins/clock still come from
+    // the WebUI display.json.
+    {
+        JsonDocument doc;
+        Hub75Pins p;
+        // deserializeFile() returns a DeserializationError: true means error.
+        if (embuifs::deserializeFile(doc, TCONST_fcfg_display))
+            return _start_fm6373(p);
+        hub75_read_pins(doc, p);
+        return _start_fm6373(p);
+    }
+#endif
 
     JsonDocument doc;
     // если конфиг отсутствует — запускаем нашу панель DP3264S 128x64 на DMA
@@ -186,20 +223,7 @@ bool LEDDisplay::_start_hub75(const JsonDocument& doc){
     // Pin map comes from the WebUI. Missing/-1 fields keep the historical
     // DP3264S wiring, so the defaults below are only a fallback.
     Hub75Pins ui_pins;
-    ui_pins.r1 = hub75_pin(h[T_R1], ui_pins.r1);
-    ui_pins.g1 = hub75_pin(h[T_G1], ui_pins.g1);
-    ui_pins.b1 = hub75_pin(h[T_B1], ui_pins.b1);
-    ui_pins.r2 = hub75_pin(h[T_R2], ui_pins.r2);
-    ui_pins.g2 = hub75_pin(h[T_G2], ui_pins.g2);
-    ui_pins.b2 = hub75_pin(h[T_B2], ui_pins.b2);
-    ui_pins.a  = hub75_pin(h[T_A],  ui_pins.a);
-    ui_pins.b  = hub75_pin(h[T_B],  ui_pins.b);
-    ui_pins.c  = hub75_pin(h[T_C],  ui_pins.c);
-    ui_pins.d  = hub75_pin(h[T_D],  ui_pins.d);
-    ui_pins.e  = (int8_t)(h[T_E] | -1);
-    ui_pins.clk = hub75_pin(h[T_CLK], ui_pins.clk);
-    ui_pins.oe  = hub75_pin(h[T_OE],  ui_pins.oe);
-    ui_pins.lat = hub75_pin(h[T_LAT], ui_pins.lat);
+    hub75_read_pins(doc, ui_pins);
 
     // IDs 0..5 are the original MatrixPanel_I2S_DMA drivers. ID 6 was the
     // DP3264S bit-bang backend and is no longer built; old configs are
@@ -287,6 +311,7 @@ bool LEDDisplay::_start_fm6373(const Hub75Pins &p) {
     fp.r1 = p.r2; fp.g1 = p.g2; fp.b1 = p.b2;
     fp.clk = p.clk; fp.lat = p.lat; fp.oe = p.oe;
     fp.a = p.a; fp.b = p.b; fp.c = p.c;
+    fp.pclk = p.fmclk;
 
     const int8_t used[] = {fp.r0, fp.g0, fp.b0, fp.r1, fp.g1, fp.b1,
                            fp.a, fp.b, fp.c, fp.clk, fp.lat, fp.oe};
@@ -301,8 +326,8 @@ bool LEDDisplay::_start_fm6373(const Hub75Pins &p) {
     tiles.setTileDimensions(w, h, 1, 1);
 
     LOGI(T_Display, printf,
-         "starting FM6373 DMA engine %ux%u pins R1=%d G1=%d B1=%d R2=%d G2=%d B2=%d CLK=%d LAT=%d OE=%d A=%d B=%d C=%d\n",
-         w, h, fp.r0, fp.g0, fp.b0, fp.r1, fp.g1, fp.b1,
+         "starting FM6373 DMA engine %ux%u pclk=%u pins R1=%d G1=%d B1=%d R2=%d G2=%d B2=%d CLK=%d LAT=%d OE=%d A=%d B=%d C=%d\n",
+         w, h, (unsigned)fp.pclk, fp.r0, fp.g0, fp.b0, fp.r1, fp.g1, fp.b1,
          fp.clk, fp.lat, fp.oe, fp.a, fp.b, fp.c);
     _dengine = new FM6373_DisplayEngine(fp);
     _canvas = std::make_shared<LedFB<CRGB>>(

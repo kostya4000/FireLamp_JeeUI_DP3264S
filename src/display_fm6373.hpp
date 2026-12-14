@@ -1,17 +1,27 @@
 /*
  * FM6373 128x64 (1/64 scan, TC7559KB) backend for FireLamp_JeeUI.
  *
- * Architecture:
- *   - LCD_CAM + GDMA (FM6373Bus) generates the panel bus.
- *   - Two row buffers in internal DMA RAM are alternated by a GDMA EOF
- *     interrupt; a task copies the next ready row into the free buffer.
- *   - The full frame is precomputed in PSRAM by engine_show() (outside the
- *     hot path), so the DMA never reads PSRAM and never glitches.
+ * Working S-PWM path:
+ *   - LCD_CAM + GDMA (FM6373Bus) streams the panel bus continuously.
+ *   - The 143353-clock stream is generated per DMA buffer from a snapshot.
+ *     The generator works in 16-clock pixel blocks (one pixel fetch per block)
+ *     and keeps a phase counter, so it costs only a few cycles per clock and
+ *     does not starve the effect worker.
+ *   - 11-bit S-PWM greyscale, full 128-pixel row on both RGB lanes.
+ *   - GPIOs come from the web UI HUB75 page; PCLK is configurable too.
+ *   - engine_show() snapshots the canvas; the snapshot is swapped at the
+ *     stream frame boundary (no tearing).
+ *
+ * PCLK must be derived from bus_freq in the LCD_CAM driver: the old 10 MHz
+ * default made the 2-clock row-select pulses too short for the TC7559 shift
+ * register and the image was stretched. 820 kHz is the safe reference;
+ * higher values scale the frame rate.
  */
 #pragma once
 
 #include <memory>
 #include <mutex>
+#include <cstring>
 #include <algorithm>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -27,39 +37,16 @@ public:
     static constexpr int W = 128;
     static constexpr int H = 64;
 
-public:
-    // Pin map edited in the WebUI (display.json -> hub75 object).
+    // Pin map + clock, edited in the WebUI (display.json -> hub75 object).
     struct Pins {
-        int8_t r0{4}, g0{5}, b0{6};
-        int8_t r1{7}, g1{8}, b1{9};
+        int8_t r0{4}, g0{5}, b0{6};      // RGB1 lane (left half)
+        int8_t r1{7}, g1{8}, b1{9};      // RGB2 lane (right half)
         int8_t clk{10}, lat{11}, oe{12};
-        int8_t a{13}, b{14}, c{15};
+        int8_t a{13}, b{14}, c{15};      // TC7559: A=LCK, B=BK, C=DIN
+        uint32_t pclk{1600000};          // LCD_CAM clock, Hz
     };
 
 private:
-    int PIN_R0 = 4, PIN_G0 = 5, PIN_B0 = 6;
-    int PIN_R1 = 7, PIN_G1 = 8, PIN_B1 = 9;
-    int PIN_CLK = 10, PIN_LAT = 11, PIN_OE = 12;
-    int PIN_A = 13, PIN_B = 14, PIN_C = 15;
-
-    uint32_t M_R0 = 0, M_G0 = 0, M_B0 = 0;
-    uint32_t M_R1 = 0, M_G1 = 0, M_B1 = 0;
-    uint32_t M_CLK = 0, M_LAT = 0, M_OE = 0;
-    uint32_t M_A = 0, M_B = 0, M_C = 0;
-    uint32_t RGB_MASK = 0;
-
-    void set_pins(const Pins &p) {
-        PIN_R0 = p.r0; PIN_G0 = p.g0; PIN_B0 = p.b0;
-        PIN_R1 = p.r1; PIN_G1 = p.g1; PIN_B1 = p.b1;
-        PIN_CLK = p.clk; PIN_LAT = p.lat; PIN_OE = p.oe;
-        PIN_A = p.a; PIN_B = p.b; PIN_C = p.c;
-        M_R0 = 1u << PIN_R0; M_G0 = 1u << PIN_G0; M_B0 = 1u << PIN_B0;
-        M_R1 = 1u << PIN_R1; M_G1 = 1u << PIN_G1; M_B1 = 1u << PIN_B1;
-        M_CLK = 1u << PIN_CLK; M_LAT = 1u << PIN_LAT; M_OE = 1u << PIN_OE;
-        M_A = 1u << PIN_A; M_B = 1u << PIN_B; M_C = 1u << PIN_C;
-        RGB_MASK = M_R0 | M_G0 | M_B0 | M_R1 | M_G1 | M_B1;
-    }
-
     enum : uint16_t {
         W_R0 = 1u << 0, W_G0 = 1u << 1, W_B0 = 1u << 2,
         W_R1 = 1u << 3, W_G1 = 1u << 4, W_B1 = 1u << 5,
@@ -68,54 +55,62 @@ private:
     };
 
     static constexpr int CHIPS = 8;
-    static constexpr int RS_DELAY = 26;
-    static constexpr int DATA_WORDS = 16 * (8 * 16 + 1);      // 2064, LAT as a separate word
-    static constexpr int DISP_WORDS = 240;                 // ~15 us at 16 MHz
-    static constexpr int ROW_WORDS = 4 * RS_DELAY + DATA_WORDS + DISP_WORDS + 4;
+    // Two DMA descriptors per buffer (FM_DMA_MAX = 4092 bytes each).
+    static constexpr int ROW_WORDS = 4092;
 
-    // FM6373 register profile: P2.5 - FM6373 - TC7559KB - 1/64 (regtype6)
+    // One reference frame: 64 rows x 2048 clocks + free-run tail.
+    static constexpr uint32_t UPLOAD_CLOCKS = 64u * 2048u;   // 131072
+    static constexpr uint32_t FRAME_CLOCKS  = 143353u;
+
+    Pins _p;
+    uint32_t _rgb_lo[64]{};
+    uint32_t _rgb_hi[64]{};
+    uint32_t _lanes_lo = 0;
+    uint32_t _lanes_hi = 0;
+
+    // FM6373 register profile: 64S DP32020B (register-config 1).
     static const uint16_t *regR() {
         static const uint16_t r[47] = {
-            0x0000,0x0100,0x023f,0x031f,0x0402,0x0508,0x0602,0x0716,
-            0x0816,0x0900,0x0a00,0x0b00,0x0c0b,0x0d01,0x0e04,0x0f01,
+            0x0000,0x0100,0x023f,0x033f,0x0402,0x0508,0x0602,0x0710,
+            0x0810,0x0900,0x0a00,0x0b00,0x0c01,0x0d03,0x0e02,0x0f11,
             0x10c2,0x1121,0x1201,0x1300,0x1400,0x1500,0x1600,0x17f0,
-            0x181f,0x1900,0x1a1f,0x1b10,0x1cd4,0x1d06,0x1e42,0x1f20,
-            0x2044,0x2101,0x221c,0x7000,0x7100,0x7200,0x7300,0x7400,
-            0xf000,0xf100,0xf200,0xf300,0xf400,0xf500,0x2300};
+            0x181f,0x1900,0x1a1f,0x1b10,0x1cbe,0x1d0e,0x1e42,0x1f24,
+            0x2008,0x2101,0x221c,0x5400,0x5400,0x5400,0x5400,0x5400,
+            0x5403,0x5403,0x5403,0x5403,0x5403,0x5403,0x2300};
         return r;
     }
     static const uint16_t *regG() {
         static const uint16_t r[47] = {
-            0x0000,0x0100,0x023f,0x031f,0x0402,0x0508,0x0602,0x0716,
-            0x0816,0x0900,0x0a00,0x0b00,0x0c0d,0x0d01,0x0e04,0x0f01,
+            0x0000,0x0100,0x023f,0x033f,0x0402,0x0508,0x0602,0x0710,
+            0x0810,0x0900,0x0a00,0x0b00,0x0c08,0x0d03,0x0e04,0x0f11,
             0x10c2,0x1121,0x1201,0x1300,0x1400,0x1500,0x1600,0x17f0,
-            0x181f,0x1990,0x1a1f,0x1b10,0x1cd4,0x1d32,0x1e4b,0x1f20,
-            0x204d,0x2101,0x221c,0x7000,0x7100,0x7200,0x7300,0x7400,
-            0xf000,0xf100,0xf200,0xf300,0xf400,0xf500,0x2300};
+            0x181f,0x1950,0x1a1f,0x1b10,0x1cbe,0x1d0e,0x1e46,0x1f20,
+            0x2008,0x2101,0x221c,0x5400,0x5400,0x5400,0x5400,0x5400,
+            0x5403,0x5403,0x5403,0x5403,0x5403,0x5403,0x2300};
         return r;
     }
     static const uint16_t *regB() {
         static const uint16_t r[47] = {
-            0x0000,0x0100,0x023f,0x031f,0x0402,0x0508,0x0602,0x0716,
-            0x0816,0x0900,0x0a00,0x0b00,0x0c11,0x0d00,0x0e04,0x0f01,
+            0x0000,0x0100,0x023f,0x033f,0x0402,0x0508,0x0602,0x0710,
+            0x0810,0x0900,0x0a00,0x0b00,0x0c08,0x0d01,0x0e04,0x0f11,
             0x10c2,0x1121,0x1201,0x1300,0x1400,0x1500,0x1600,0x17f0,
-            0x181f,0x1980,0x1a1f,0x1b10,0x1ccf,0x1d3a,0x1e4c,0x1f20,
-            0x204d,0x2101,0x221c,0x7000,0x7100,0x7200,0x7300,0x7400,
-            0xf000,0xf100,0xf200,0xf300,0xf400,0xf500,0x2300};
+            0x181f,0x1900,0x1a1f,0x1b10,0x1cbe,0x1d0e,0x1e48,0x1f20,
+            0x2010,0x2101,0x221c,0x5400,0x5400,0x5400,0x5400,0x5400,
+            0x5403,0x5403,0x5403,0x5403,0x5403,0x5403,0x2300};
         return r;
     }
 
     FM6373Bus bus;
     FM6373Bus::config_t _cfg{};
     uint16_t *row_buf[2] = {nullptr, nullptr};
+
     CRGB snap[2][W * H];
     volatile int snap_idx = 0;
     volatile bool snap_ready = false;
     volatile bool snap_writing = false;
     portMUX_TYPE snap_mux = portMUX_INITIALIZER_UNLOCKED;
-    volatile uint8_t dither_phase = 0;
-    volatile uint8_t dither_slow = 0;
-    volatile int next_row = 0;
+    volatile size_t next_off = 0;
+    volatile uint32_t _frames = 0;
 
     uint8_t _brt = 255;
 
@@ -123,70 +118,86 @@ private:
     std::shared_ptr<PixelDataBuffer<CRGB>> backbuff;
     bool _active_buff = true;
 
-    // ---- bit-bang helpers used only for the FM6373 register init ----
-    uint32_t s_rgb_mask[64]{};
-    bool s_mask_ready = false;
+    // ---- runtime GPIO helpers (bit-bang register init) ----
+    static inline void pin_set(int8_t p) {
+        if (p < 0) return;
+        if (p < 32) GPIO.out_w1ts = 1u << p;
+        else        GPIO.out1_w1ts.val = 1u << (p - 32);
+    }
+    static inline void pin_clr(int8_t p) {
+        if (p < 0) return;
+        if (p < 32) GPIO.out_w1tc = 1u << p;
+        else        GPIO.out1_w1tc.val = 1u << (p - 32);
+    }
 
-    static inline void gpio_high(uint32_t m) { GPIO.out_w1ts = m; }
-    static inline void gpio_low(uint32_t m) { GPIO.out_w1tc = m; }
+    void build_rgb_mask() {
+        _lanes_lo = _lanes_hi = 0;
+        const int8_t pins[6] = {_p.r0, _p.g0, _p.b0, _p.r1, _p.g1, _p.b1};
+        for (int i = 0; i < 6; ++i) {
+            if (pins[i] < 0) continue;
+            if (pins[i] < 32) _lanes_lo |= 1u << pins[i];
+            else              _lanes_hi |= 1u << (pins[i] - 32);
+        }
+        for (int v = 0; v < 64; ++v) {
+            uint32_t lo = 0, hi = 0;
+            for (int i = 0; i < 6; ++i) {
+                if (!(v & (1 << i)) || pins[i] < 0) continue;
+                if (pins[i] < 32) lo |= 1u << pins[i];
+                else              hi |= 1u << (pins[i] - 32);
+            }
+            _rgb_lo[v] = lo;
+            _rgb_hi[v] = hi;
+        }
+    }
+
     inline void set_rgb(uint8_t v) {
-        const uint32_t m = s_rgb_mask[v & 0x3f];
-        GPIO.out_w1ts = m;
-        GPIO.out_w1tc = RGB_MASK & ~m;
+        const uint32_t lo = _rgb_lo[v & 0x3f];
+        const uint32_t hi = _rgb_hi[v & 0x3f];
+        GPIO.out_w1ts = lo;
+        GPIO.out_w1tc = _lanes_lo & ~lo;
+        GPIO.out1_w1ts.val = hi;
+        GPIO.out1_w1tc.val = _lanes_hi & ~hi;
     }
     inline void pulse_clk() {
-        GPIO.out_w1ts = M_CLK;
+        pin_set(_p.clk);
         __asm__ volatile("nop;nop;nop;");
-        GPIO.out_w1tc = M_CLK;
+        pin_clr(_p.clk);
     }
-    void build_rgb_mask() {
-        if (s_mask_ready) return;
-        for (int v = 0; v < 64; ++v) {
-            uint32_t m = 0;
-            if (v & 0x01) m |= M_R0;
-            if (v & 0x02) m |= M_G0;
-            if (v & 0x04) m |= M_B0;
-            if (v & 0x08) m |= M_R1;
-            if (v & 0x10) m |= M_G1;
-            if (v & 0x20) m |= M_B1;
-            s_rgb_mask[v] = m;
-        }
-        s_mask_ready = true;
-    }
+
     void send_clocks(uint16_t n) {
-        gpio_low(RGB_MASK);
+        set_rgb(0);
         while (n--) pulse_clk();
     }
     void send_latches(uint16_t n) {
-        gpio_low(RGB_MASK);
-        gpio_high(M_LAT);
+        set_rgb(0);
+        pin_set(_p.lat);
         while (n--) pulse_clk();
-        gpio_low(M_LAT);
+        pin_clr(_p.lat);
     }
     void send_vsync() {
-        gpio_low(RGB_MASK);
+        set_rgb(0);
         pulse_clk();
         send_latches(3);
     }
     void send_word_all(uint16_t data, uint8_t latches) {
         const int total = CHIPS * 16;
-        gpio_low(RGB_MASK);
-        gpio_low(M_LAT);
+        set_rgb(0);
+        pin_clr(_p.lat);
         for (int i = 0; i < total; ++i) {
-            if (i == total - latches) gpio_high(M_LAT);
+            if (i == total - latches) pin_set(_p.lat);
             const uint8_t bit = (data >> (15 - (i & 15))) & 1;
             set_rgb(bit ? 0x3f : 0x00);
             pulse_clk();
         }
-        gpio_low(M_LAT);
-        gpio_low(RGB_MASK);
+        pin_clr(_p.lat);
+        set_rgb(0);
     }
     void send_word_rgb(uint16_t r, uint16_t g, uint16_t b, uint8_t latches) {
         const int total = CHIPS * 16;
-        gpio_low(RGB_MASK);
-        gpio_low(M_LAT);
+        set_rgb(0);
+        pin_clr(_p.lat);
         for (int i = 0; i < total; ++i) {
-            if (i == total - latches) gpio_high(M_LAT);
+            if (i == total - latches) pin_set(_p.lat);
             const uint8_t bit = 15 - (i & 15);
             const uint8_t rb = (r >> bit) & 1;
             const uint8_t gb = (g >> bit) & 1;
@@ -194,8 +205,8 @@ private:
             set_rgb(rb | (gb << 1) | (bb << 2) | (rb << 3) | (gb << 4) | (bb << 5));
             pulse_clk();
         }
-        gpio_low(M_LAT);
-        gpio_low(RGB_MASK);
+        pin_clr(_p.lat);
+        set_rgb(0);
     }
     void send_config_word(uint8_t idx) {
         send_vsync();
@@ -212,77 +223,114 @@ private:
         send_clocks(8);
     }
 
+    // Scan timing (LAT/OE/A/C) of the reference frame for one clock.
+    //   A  : 2 clocks, rising every 112 clocks (phase 91)
+    //   C  : added on every 64th A pulse (row-register wrap)
+    //   OE : 4 clocks at phase 100
+    //   LAT: every 128 clocks, upload only (free-run latches no data)
+    static inline uint16_t scan_bits(uint32_t t, uint32_t ph) {
+        uint16_t w = 0;
+        if (ph == 91 || ph == 92) {
+            w |= W_A;
+            if ((((t - 91) / 112) & 63) == 63) w |= W_C;
+        }
+        if (ph >= 100 && ph <= 103) w |= W_OE;
+        if (t < UPLOAD_CLOCKS && (t & 127) == 127) w |= W_LAT;
+        return w;
+    }
+
     static void fill_cb(uint16_t *buf, void *arg) {
         auto *e = static_cast<FM6373_DisplayEngine *>(arg);
-        int y = e->next_row;
-        e->build_row_into(buf, y);
-        y++;
-        if (y >= H) {
-            y = 0;
+        const size_t off = e->next_off;
+
+        if (off + ROW_WORDS >= (size_t)FRAME_CLOCKS) {
+            // Frame boundary: publish the newest snapshot.
             portENTER_CRITICAL(&e->snap_mux);
             if (e->snap_ready && !e->snap_writing) {
                 e->snap_idx = 1 - e->snap_idx;
                 e->snap_ready = false;
             }
             portEXIT_CRITICAL(&e->snap_mux);
-            // advance the Bayer phase only every 4th frame: keeps the dither
-            // texture averaged without the visible per-frame "jump" of blue
-            if (((++e->dither_slow) & 3) == 0) e->dither_phase++;
-        }
-        e->next_row = y;
-    }
-
-    void build_row_into(uint16_t *p, int y) {
-        const CRGB *src = snap[snap_idx];
-        static const uint8_t bayer[64] = {
-             0,32, 8,40, 2,34,10,42,
-            48,16,56,24,50,18,58,26,
-            12,44, 4,36,14,46, 6,38,
-            60,28,52,20,62,30,54,22,
-             3,35,11,43, 1,33, 9,41,
-            51,19,59,27,49,17,57,25,
-            15,47, 7,39,13,45, 5,37,
-            63,31,55,23,61,29,53,21
-        };
-        const int sy = (y + H - 1) & (H - 1);
-        const uint8_t ph = dither_phase;
-        const uint8_t *brow = &bayer[((sy + ph) & 7) * 8];
-        const int xsh = (ph >> 3) & 7;
-
-        const uint16_t din = (y == 0) ? W_C : 0;
-        for (int i = 0; i < RS_DELAY; ++i) *p++ = W_OE | W_B | din;
-        for (int i = 0; i < RS_DELAY; ++i) *p++ = W_OE | W_B | din | W_A;
-        for (int i = 0; i < RS_DELAY; ++i) *p++ = W_OE | W_B | din;
-        for (int i = 0; i < RS_DELAY; ++i) *p++ = W_OE;
-
-        for (int ch = 0; ch < 16; ++ch) {
-            for (int chip = 0; chip < CHIPS; ++chip) {
-                const int x = chip * 16 + ch;
-                // Two RGB lanes drive two adjacent panel rows (y and y+1).
-                // Both RGB lanes drive the two 64px halves of the same row.
-                const CRGB p1 = (y == 0) ? CRGB(0,0,0) : src[(size_t)sy * W + x];
-                const uint8_t th = brow[(x + xsh) & 7] * 4;
-                const uint8_t r = (uint16_t)p1.r * _brt / 255;
-                const uint8_t g = (uint16_t)p1.g * _brt / 255;
-                const uint8_t b = (uint16_t)p1.b * _brt / 255;
-                const uint16_t lane = (r > th) | (((g > th) ? 1 : 0) << 1) | (((b > th) ? 1 : 0) << 2);
-                const uint16_t v = (uint16_t)(lane | (lane << 3));
-                for (int k = 0; k < 16; ++k) *p++ = v | W_OE;
+            e->_frames++;
+#ifdef FM6373_FPS_DEBUG
+            {
+                static uint32_t last_ms = 0, last_frames = 0;
+                uint32_t now = millis();
+                if (now - last_ms >= 5000) {
+                    Serial0.printf("FM6373: pclk=%u Hz, fps=%u\n",
+                        (unsigned)e->_p.pclk,
+                        (unsigned)((e->_frames - last_frames) * 1000 / (now - last_ms)));
+                    last_frames = e->_frames;
+                    last_ms = now;
+                }
             }
-            *p++ = W_OE | W_LAT;
+#endif
         }
 
-        for (int k = 0; k < DISP_WORDS; ++k) *p++ = 0;
-        for (int k = 0; k < 4; ++k) *p++ = W_OE;
+        const CRGB *src = e->snap[e->snap_idx];
+        uint32_t t = (uint32_t)off;
+        uint32_t ph = t % 112;
+        int i = 0;
+        while (i < ROW_WORDS) {
+            const uint32_t r = t >> 11;
+            const uint32_t p = t & 2047;
+            const uint32_t ch = p >> 7;
+            const uint32_t k = (p >> 4) & 7;
+            const uint32_t bp = p & 15;
+
+            uint32_t vr = 0, vg = 0, vb = 0;
+            bool has_data = r < H;
+            if (has_data) {
+                // Full 128-pixel row on both lanes (8 chips x 16 channels).
+                const uint32_t x = (k << 4) + ch;
+                const CRGB c = src[((r + 1) & (H - 1)) * W + x];
+                vr = (uint32_t)c.r << 3;
+                vg = (uint32_t)c.g << 3;
+                vb = (uint32_t)c.b << 3;
+            }
+
+            uint32_t n = 16 - bp;
+            if (n > (uint32_t)(ROW_WORDS - i)) n = (uint32_t)(ROW_WORDS - i);
+
+            for (uint32_t j = 0; j < n; ++j) {
+                uint16_t w = scan_bits(t, ph);
+                const int bit = 10 - (int)(bp + j);
+                if (has_data && bit >= 0) {
+                    if ((vr >> bit) & 1)  w |= W_R0 | W_R1;
+                    if ((vg >> bit) & 1)  w |= W_G0 | W_G1;
+                    if ((vb >> bit) & 1)  w |= W_B0 | W_B1;
+                }
+                buf[i++] = w;
+
+                ++t;
+                if (++ph == 112) ph = 0;
+                if (t >= FRAME_CLOCKS) { t = 0; ph = 0; }
+            }
+        }
+
+        e->next_off = off + ROW_WORDS;
+        if (e->next_off >= (size_t)FRAME_CLOCKS) e->next_off -= (size_t)FRAME_CLOCKS;
     }
 
     void engine_show() override {
         const auto &src = (_active_buff || !backbuff) ? canvas->data() : backbuff->data();
+
         portENTER_CRITICAL(&snap_mux);
         snap_writing = true;
         const int w = 1 - snap_idx;
         portEXIT_CRITICAL(&snap_mux);
-        for (size_t i = 0; i < (size_t)W * H; ++i) snap[w][i] = src[i];
+
+        CRGB *dst = snap[w];
+        if (_brt == 255) {
+            memcpy(dst, src.data(), sizeof(CRGB) * W * H);
+        } else {
+            for (size_t i = 0; i < (size_t)W * H; ++i) {
+                dst[i].r = (uint8_t)((uint16_t)src[i].r * _brt / 255);
+                dst[i].g = (uint8_t)((uint16_t)src[i].g * _brt / 255);
+                dst[i].b = (uint8_t)((uint16_t)src[i].b * _brt / 255);
+            }
+        }
+
         portENTER_CRITICAL(&snap_mux);
         snap_ready = true;
         snap_writing = false;
@@ -290,31 +338,34 @@ private:
     }
 
 public:
-    explicit FM6373_DisplayEngine(const Pins &pins) {
-        set_pins(pins);
+    explicit FM6373_DisplayEngine(const Pins &pins) : _p(pins) {
+        if (_p.pclk < 400000)  _p.pclk = 400000;
+        if (_p.pclk > 5000000) _p.pclk = 5000000;
+
         canvas = std::make_shared<PixelDataBuffer<CRGB>>((size_t)W * H);
+#ifdef FM6373_FPS_DEBUG
+        Serial0.begin(115200);
+#endif
         build_rgb_mask();
 
-        pinMode(PIN_OE, OUTPUT); digitalWrite(PIN_OE, HIGH);
-        const int init_pins[] = {PIN_R0, PIN_G0, PIN_B0, PIN_R1, PIN_G1, PIN_B1,
-                                 PIN_CLK, PIN_LAT, PIN_A, PIN_B, PIN_C};
-        for (int p : init_pins) { pinMode(p, OUTPUT); digitalWrite(p, LOW); }
-        gpio_high(M_OE);
+        pinMode(_p.oe, OUTPUT);
+        digitalWrite(_p.oe, HIGH);
+        const int all[] = {_p.r0, _p.g0, _p.b0, _p.r1, _p.g1, _p.b1,
+                           _p.clk, _p.lat, _p.a, _p.b, _p.c};
+        for (int q : all) if (q >= 0) { pinMode(q, OUTPUT); digitalWrite(q, LOW); }
+        pin_set(_p.oe);
         delay(10);
         for (int pass = 0; pass < 2; ++pass)
             for (int i = 0; i < 47; ++i) { send_config_word(i); delay(2); }
 
-        // Reset the TC7559 row shift register: shift in 64 zeros so no stale
-        // row remains selected when the DMA row engine starts (otherwise the
-        // picture is shifted for the first frames and a stray line stays at
-        // the top edge).
-        gpio_low(M_C);
+        // Seed the TC7559 row shift register with one token.
+        pin_clr(_p.c);
         for (int i = 0; i < 64; ++i) {
-            gpio_high(M_B);
-            gpio_high(M_A);
+            pin_set(_p.b);
+            pin_set(_p.a);
             delayMicroseconds(2);
-            gpio_low(M_A);
-            gpio_low(M_B);
+            pin_clr(_p.a);
+            pin_clr(_p.b);
             delayMicroseconds(1);
         }
 
@@ -323,32 +374,33 @@ public:
                                                              MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
         if (!row_buf[0] || !row_buf[1]) return;
         memset(snap, 0, sizeof(snap));
-        next_row = 0;
+        next_off = 0;
 
         FM6373Bus::config_t cfg;
-        cfg.bus_freq = 4000000;
-        cfg.pin_wr = PIN_CLK;
+        cfg.bus_freq = _p.pclk;
+        cfg.pin_wr = _p.clk;
         cfg.pin_rd = -1;
         cfg.pin_rs = -1;
-        cfg.pin_data[0] = PIN_R0;
-        cfg.pin_data[1] = PIN_G0;
-        cfg.pin_data[2] = PIN_B0;
-        cfg.pin_data[3] = PIN_R1;
-        cfg.pin_data[4] = PIN_G1;
-        cfg.pin_data[5] = PIN_B1;
-        cfg.pin_data[6] = PIN_LAT;
-        cfg.pin_data[7] = PIN_OE;
-        cfg.pin_data[8] = PIN_A;
-        cfg.pin_data[9] = PIN_B;
-        cfg.pin_data[10] = PIN_C;
+        cfg.pin_data[0] = _p.r0;
+        cfg.pin_data[1] = _p.g0;
+        cfg.pin_data[2] = _p.b0;
+        cfg.pin_data[3] = _p.r1;
+        cfg.pin_data[4] = _p.g1;
+        cfg.pin_data[5] = _p.b1;
+        cfg.pin_data[6] = _p.lat;
+        cfg.pin_data[7] = _p.oe;
+        cfg.pin_data[8] = _p.a;
+        cfg.pin_data[9] = _p.b;
+        cfg.pin_data[10] = _p.c;
         for (int i = 11; i < 16; ++i) cfg.pin_data[i] = -1;
         cfg.invert_pclk = false;
 
         bus.config(cfg);
-        bool ok = bus.init();
-        if (!ok) return;
+        if (!bus.init()) return;
         bus.begin_row_engine(row_buf[0], row_buf[1], ROW_WORDS * 2, fill_cb, this);
     }
+
+    const Pins &pins() const { return _p; }
 
     void clear() override {
         if (canvas) canvas->clear();
@@ -356,11 +408,8 @@ public:
     }
 
     uint8_t brightness(uint8_t b) override {
-#ifdef FM6373_DEMO_TEST
-        _brt = 255; (void)b; return 255;
-#else
-        _brt = b; return b;
-#endif
+        _brt = b;
+        return b;
     }
 
     void doubleBuffer(bool active) override {
