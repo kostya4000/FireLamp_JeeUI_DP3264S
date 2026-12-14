@@ -1,0 +1,141 @@
+{
+  "empty":{
+    "ctrls":[]
+  },
+  "bouncingballs":{
+    "ctrls":[
+      {"label":"speed", "smin":2000, "smax":500},
+      {"label":"scale", "min":0, "max":25},
+      {"label":"halo", "value":1, "min":0, "max":1},
+      {"label":"radius", "value":3, "smin":1, "smax":32},
+      {"label":"fade", "value":0, "min":0, "smin":0, "smax":200}
+    ]
+  },
+  "fire2012":{
+    "ctrls":[
+      {"label":"speed", "smin":0, "smax":255},
+      {"label":"scale", "smin":55, "smax":200},
+      {"label":"pallete", "min":0, "max":9},
+      {"label":"cooling", "smin":55, "smax":200},
+      {"label":"deviation", "smin":5, "smax":50}
+    ]
+  },
+  "fireveil":{
+    "ctrls":[
+      {"label":"speed", "smin":1, "smax":400},
+      {"label":"effect", "min":0, "max":5},
+      {"label":"shift", "value":0, "min":-10, "max":10, "smin":-200, "smax":200},
+      {"label":"color", "min":0, "max":32, "smin":0, "smax":255},
+      {"label":"smooth", "smin":1, "smax":20},
+      {"label":"blur", "value":0, "min":0, "smax":50},
+      {"label":"amp", "smin":-15, "smax":15},
+      {"label":"nsmooth", "smin":100, "smax":255}
+    ]
+  },
+  "liquidlamp":{
+    "ctrls":[
+      {"label":"speed", "smin":20, "smax":250},
+      {"label":"scale", "min":5, "max":50},
+      {"label":"pallete", "min":0, "max":16},
+      {"label":"hue", "min":0, "max":255},
+      {"label":"filter", "min":0, "max":4},
+      {"label":"physics", "min":0, "max":1}
+    ]
+  },
+  "magma":{
+    "ctrls":[
+      {"label":"speed"},
+      {"label":"scale"},
+      {"label":"pallete", "min":0, "max":11}
+    ]
+  },
+  "metaballs":{
+    "ctrls":[
+      {"label":"speed"},
+      {"label":"scale", "smin":0, "smax":255},
+      {"label":"pallete", "min":0, "max":22}
+    ]
+  },
+  "nexus":{
+    "ctrls":[
+      {"label":"speed"},
+      {"label":"scale"},
+      {"label":"pallete", "min":0, "max":22},
+      {"label":"fade"},
+      {"label":"style", "min":0, "max":1}
+    ]
+  },
+  "picassoBalls":{
+    "ctrls":[
+      {"label":"speed", "smin":5, "smax":30},
+      {"label":"scale", "smin":5, "smax":50},
+      {"label":"pallete", "min":0, "max":9}
+    ]
+  },
+  "picassoShapes":{
+    "ctrls":[
+      {"label":"speed", "smin":5, "smax":30},
+      {"label":"scale", "smin":5, "smax":50},
+      {"label":"dimming", "smin":1, "smax":255},
+      {"label":"blur", "smin":1, "smax":255},
+      {"label":"shape", "min":0, "max":2}
+    ]
+  },
+  "radialfire":{
+    "ctrls":[
+      {"label":"speed", "smin":5, "smax":30},
+      {"label":"scale", "max":20, "smin":0, "smax":50},
+      {"label":"pallete", "value":8, "min":0, "max":22},
+      {"label":"invert", "min":0, "max":1},
+      {"label":"raduis", "smin":-50, "smax":500}
+    ]
+  },
+  "smokeballs":{
+    "ctrls":[
+      {"label":"speed"},
+      {"label":"scale", "max":20, "smin":1, "smax":40},
+      {"label":"pallete", "min":0, "max":22},
+      {"label":"fade", "smin":1, "smax":30},
+      {"label":"blur", "smin":20, "smax":80},
+      {"label":"invert", "value":1, "min":0, "max":1}
+    ]
+  },
+  "whirls":{
+    "ctrls":[
+      {"label":"speed", "smin":5, "smax":150},
+      {"label":"scale", "min":5, "max":150},
+      {"label":"fade", "smin":5, "smax":100},
+      {"label":"blur", "smin":0, "smax":200},
+      {"label":"objects", "smin":1, "smax":35}
+    ]
+  },
+  "noise3d":{
+    "ctrls":[
+      {"label":"speed", "smin":1, "smax":30},
+      {"label":"scale", "smin":5, "smax":30},
+      {"label":"pallete", "min":0, "max":22},
+      {"label":"blur", "min":0, "max":1},
+      {"label":"colorCycle", "min":0, "max":1}
+    ]
+  },
+  "flock":{
+    "ctrls":[
+      {"label":"speed", "smin":1},
+      {"label":"scale", "smin":5, "smax":40},
+      {"label":"pallete", "min":0, "max":22},
+      {"label":"predator", "min":0, "max":1},
+      {"label":"fade", "smin":30, "smax":100},
+      {"label":"force", "smin":0, "smax":200}
+    ]
+  },
+  "attractor":{
+    "ctrls":[
+      {"label":"speed", "smin":2, "smax":100},
+      {"label":"scale", "smin":5, "smax":40},
+      {"label":"pallete", "min":0, "max":22},
+      {"label":"mass", "smin":100, "smax":1000},
+      {"label":"energy", "smin":15, "smax":1000},
+      {"label":"fade", "smin":10, "smax":150}
+    ]
+  }
+}
