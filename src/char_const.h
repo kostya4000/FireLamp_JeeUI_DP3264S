@@ -102,6 +102,7 @@ static constexpr const char* T_CLK = "CLK";
 static constexpr const char* T_OE = "OE";
 static constexpr const char* T_LAT = "LAT";
 static constexpr const char* T_fmclk = "fmclk";
+static constexpr const char* T_fmgain = "fmgain";
 static constexpr const char* T_shift_drv = "driver";
 static constexpr const char* T_clk_rate = "clkrate";
 static constexpr const char* T_lat_blank = "latblank";

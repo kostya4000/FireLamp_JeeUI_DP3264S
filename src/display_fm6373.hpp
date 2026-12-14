@@ -44,6 +44,7 @@ public:
         int8_t clk{10}, lat{11}, oe{12};
         int8_t a{13}, b{14}, c{15};      // TC7559: A=LCK, B=BK, C=DIN
         uint32_t pclk{1600000};          // LCD_CAM clock, Hz
+        uint8_t  gain{212};              // FM6373 current gain step (0..255)
     };
 
 private:
@@ -208,6 +209,11 @@ private:
         pin_clr(_p.lat);
         set_rgb(0);
     }
+    // Replace the low byte of the current-gain register word (addr 0x1C).
+    inline uint16_t with_gain(uint16_t w) const {
+        return ((w & 0xFF00) == 0x1C00) ? (uint16_t)(0x1C00u | _p.gain) : w;
+    }
+
     void send_config_word(uint8_t idx) {
         send_vsync();
         send_clocks(8);
@@ -217,7 +223,7 @@ private:
         send_clocks(8);
         send_word_all(0x00aa, 5);
         send_word_all(0x01aa, 5);
-        send_word_rgb(regR()[idx], regG()[idx], regB()[idx], 5);
+        send_word_rgb(with_gain(regR()[idx]), with_gain(regG()[idx]), with_gain(regB()[idx]), 5);
         send_word_all(0x0055, 5);
         send_word_all(0x0155, 5);
         send_clocks(8);
