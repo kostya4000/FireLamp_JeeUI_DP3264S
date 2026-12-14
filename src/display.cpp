@@ -98,7 +98,7 @@ void hub75_read_pins(const JsonDocument &doc, Hub75Pins &p) {
     p.fmclk = (uint32_t)(h[T_fmclk] | 1600) * 1000;
     if (p.fmclk < 500000)  p.fmclk = 500000;
     if (p.fmclk > 5000000) p.fmclk = 5000000;
-    p.fmgain = (uint8_t)(h[T_fmgain] | 212);
+    p.fmgain = (uint8_t)(h[T_fmgain] | 255);
 }
 
 DP3264S_DMA_Pins dp3264s_pins(const Hub75Pins &p) {

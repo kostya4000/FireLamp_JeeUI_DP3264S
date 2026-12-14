@@ -44,7 +44,7 @@ public:
         int8_t clk{10}, lat{11}, oe{12};
         int8_t a{13}, b{14}, c{15};      // TC7559: A=LCK, B=BK, C=DIN
         uint32_t pclk{1600000};          // LCD_CAM clock, Hz
-        uint8_t  gain{212};              // FM6373 current gain step (0..255)
+        uint8_t  gain{255};              // FM6373 current gain cap (0..255)
     };
 
 private:
