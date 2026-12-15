@@ -40,7 +40,9 @@
 An object file for LED output devices, backends and buffers
 */
 
+#include <esp_timer.h>
 #include "display.hpp"
+#include "display_frame_clock.hpp"
 #include "devices.h"
 #include "embuifs.hpp"
 #include "char_const.h"
@@ -54,6 +56,33 @@ An object file for LED output devices, backends and buffers
 #define FASTLED_VOLTAGE         5
 #define FASTLED_MIN_CURRENT     1000
 #define DEFAULT_I2S_CLOCK_RATE  8000000
+
+portMUX_TYPE g_frame_clk_mux = portMUX_INITIALIZER_UNLOCKED;
+int64_t g_frame_last_us = 0;
+int64_t g_frame_period_us = 0;
+
+void display_frame_clock_mark(int64_t now_us, int64_t period_us) {
+    portENTER_CRITICAL(&g_frame_clk_mux);
+    g_frame_last_us = now_us;
+    g_frame_period_us = period_us;
+    portEXIT_CRITICAL(&g_frame_clk_mux);
+}
+
+int64_t display_next_frame_time_us() {
+    int64_t last, period;
+    portENTER_CRITICAL(&g_frame_clk_mux);
+    last = g_frame_last_us;
+    period = g_frame_period_us;
+    portEXIT_CRITICAL(&g_frame_clk_mux);
+    if (!last || !period) return 0;
+    int64_t now = esp_timer_get_time();
+    int64_t next = last + period;
+    if (next <= now && period > 0) {
+        int64_t k = (now - last) / period + 1;
+        next = last + k * period;
+    }
+    return next;
+}
 
 namespace {
 
@@ -114,6 +143,7 @@ DP3264S_DMA_Pins dp3264s_pins(const Hub75Pins &p) {
 } // namespace
 
 bool LEDDisplay::start(){
+    display_frame_clock_mark(0, 0);
     if (_dengine) return true;   // Overlay engine already running
     LOGI("Display", println, "Starting display");
 

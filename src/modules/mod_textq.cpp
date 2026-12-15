@@ -37,6 +37,8 @@
 
 #include "mod_textq.hpp"
 #include "fonts.h"
+#include "display_frame_clock.hpp"
+#include <esp_timer.h>
 #include "EmbUI.h"
 #include "log.h"
 
@@ -189,29 +191,35 @@ void TextQScroller::render(LedFB_GFX *gfx){
   if (!lock.try_lock())
     return;
 
-  int32_t px_to_shift = (millis() - _last_redraw) * _scrollrate / 1000;
-  _cur_offset -= px_to_shift;
+  // Compute the position for the next panel refresh frame, not for the
+  // (faster, ~50 Hz) effect callback. All snapshots rendered during one panel
+  // frame then share the same offset; motion is not aliased into 2px jumps.
+  int64_t target_us = display_next_frame_time_us();
+  if (target_us <= 0)
+    target_us = esp_timer_get_time();
+  if (target_us < _start_us) target_us = _start_us;
+
+  int64_t elapsed_us = target_us - _start_us;
+  int32_t shift = (int32_t)((elapsed_us * _scrollrate + 500000) / 1000000);
+  int32_t new_offset = _start_offset - shift;
+
   // дошла ли строка до конца?
-  if (_cur_offset <  -1*_txt_pixlen){
+  if (new_offset < -1 * (int32_t)_txt_pixlen){
     // check how long text was scrolled from begining to end and if it satisfies required min duration (if any)
     if (current_msg->duration > 0 && (millis() - current_msg->last_displayed < current_msg->duration * 1000) ){
-      // need to scroll text for a little longer as it was defined in message property
-      // reset string position to the right side of the canvas
-      _cur_offset = bitmapcfg.w;
+      // keep scrolling from the right side for the requested duration
+      _start_offset = bitmapcfg.w;
+      _start_us = target_us;
+      new_offset = bitmapcfg.w;
+    } else {
+      // requeue or discard message
+      requeue_counter();
       return;
     }
-
-    // requeue or discard message
-    requeue_counter();
-    return;
   }
 
-  // добавляем ко времени последнего обновления столько интервалов заданной частоты на сколько пикселей мы продвинулись.
-  // нужно оставить "хвосты" избыточного времени копиться до момента пока не набежит еще один високосный пиксель для сдвига
-  _last_redraw += px_to_shift * 1000 / _scrollrate;
-  
-  // рисуем строку только если был сдвиг
-  if (px_to_shift){
+  if (new_offset != _cur_offset){
+    _cur_offset = new_offset;
     textmask->fillScreen(0);
     textmask->setCursor(_cur_offset, bitmapcfg.h - bitmapcfg.baseline_shift_y);
     textmask->print(current_msg->msg.data());
@@ -225,9 +233,12 @@ bool TextQScroller::load_next_msg(){
   auto r = TextQRenderer::load_next_msg();
   if (r){
     // reset string position to the right side of the canvas
-    _cur_offset = bitmapcfg.w;
-    // set time when we started rendering new string, we will reuse it later to find how long we've been scrolling it
-    current_msg->last_displayed = _last_redraw = millis();
+    _start_offset = bitmapcfg.w;
+    _cur_offset = bitmapcfg.w + 1;   // force redraw of the new message
+    // start scrolling at the next panel frame
+    _start_us = display_next_frame_time_us();
+    if (_start_us <= 0) _start_us = esp_timer_get_time();
+    current_msg->last_displayed = millis();
 
     // find text string width
     int16_t px, py; uint16_t ph;

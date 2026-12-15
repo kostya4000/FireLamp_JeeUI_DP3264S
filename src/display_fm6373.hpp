@@ -27,6 +27,7 @@
 #include <freertos/task.h>
 #include <esp_heap_caps.h>
 #include "ledfb_esp32.hpp"
+#include "display_frame_clock.hpp"
 #include <soc/gpio_struct.h>
 #include <LittleFS.h>
 #include <cstdarg>
@@ -276,6 +277,8 @@ private:
                 e->snap_ready = false;
             }
             portEXIT_CRITICAL(&e->snap_mux);
+            display_frame_clock_mark(esp_timer_get_time(),
+                (int64_t)FRAME_CLOCKS * 1000000LL / (int64_t)e->_p.pclk);
             e->_frames++;
 #ifdef FM6373_FPS_DEBUG
             {
