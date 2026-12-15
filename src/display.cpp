@@ -220,6 +220,10 @@ bool LEDDisplay::_start_hub75(const JsonDocument& doc){
         LOGE(T_Display, println, "HUB75 selected but /display.json has no hub75 settings");
         return false;
     }
+    // Mark the engine type before any driver validation/start. Otherwise a
+    // failed driver leaves _etype at the ws2812 default and the WebUI reports
+    // the lamp as a ws2812 strip after reboot.
+    _etype = engine_t::hub75;
 
     // Pin map comes from the WebUI. Missing/-1 fields keep the historical
     // DP3264S wiring, so the defaults below are only a fallback.
@@ -317,8 +321,8 @@ bool LEDDisplay::_start_fm6373(const Hub75Pins &p) {
 
     const int8_t used[] = {fp.r0, fp.g0, fp.b0, fp.r1, fp.g1, fp.b1,
                            fp.a, fp.b, fp.c, fp.clk, fp.lat, fp.oe};
-    if (!hub75_pins_valid(used, sizeof(used), -1, 31)) {
-        LOGE(T_Display, println, "FM6373: invalid or duplicate HUB75 pins (GPIO 0..31)");
+    if (!hub75_pins_valid(used, sizeof(used), -1, 48)) {
+        LOGE(T_Display, println, "FM6373: invalid or duplicate HUB75 pins (GPIO 0..48)");
         return false;
     }
 
