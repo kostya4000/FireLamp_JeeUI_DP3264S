@@ -192,26 +192,49 @@ void TextQScroller::render(LedFB_GFX *gfx){
     return;
 
   // Compute the position for the next panel refresh frame, not for the
-  // (faster, ~50 Hz) effect callback.  The position is kept in fractional
-  // pixels and the mask is composited with horizontal sub-pixel coverage so
-  // slow scrolling remains smooth on a 22 fps FM6373 panel.
+  // (faster, ~50 Hz) effect callback.  This keeps scrolling aligned to the
+  // panel cadence instead of aliasing into 40/60 ms steps.
   int64_t target_us = display_next_frame_time_us();
   if (target_us <= 0)
     target_us = esp_timer_get_time();
   if (target_us < _start_us) target_us = _start_us;
 
   int64_t elapsed_us = target_us - _start_us;
-  // offset in 1e-6 px units
-  int64_t off_units = (int64_t)_start_offset * 1000000LL - elapsed_us * (int64_t)_scrollrate;
+
+  // Use crisp integer pixel movement.  If the configured speed is close to
+  // an integer number of pixels per panel frame (e.g. 20 px/s on a ~22.3 Hz
+  // panel -> 1 px/frame), snap to that cadence: every frame advances evenly
+  // and no frames are skipped, which removes the visible micro-stutter.
+  int32_t shift = 0;
+  bool snapped = false;
+  int64_t period = display_frame_period_us();
+  if (period > 1000 && _scrollrate > 0){
+    int64_t ppf_milli = (int64_t)_scrollrate * period / 1000; // px/frame * 1000
+    int32_t step = (int32_t)((ppf_milli + 500) / 1000);
+    if (step >= 1){
+      int64_t err = ppf_milli - (int64_t)step * 1000;
+      if (err < 0) err = -err;
+      if (err <= (int64_t)step * 200){   // within 20% of integer px/frame
+        uint32_t frames = display_frame_counter() - _start_frame;
+        shift = (int32_t)(frames * (uint32_t)step);
+        snapped = true;
+      }
+    }
+  }
+  if (!snapped)
+    shift = (int32_t)((elapsed_us * (int64_t)_scrollrate + 500000) / 1000000);
+
+  int32_t new_offset = _start_offset - shift;
 
   // дошла ли строка до конца?
-  if (off_units < -(int64_t)_txt_pixlen * 1000000LL){
+  if (new_offset < -1 * (int32_t)_txt_pixlen){
     // check how long text was scrolled from begining to end and if it satisfies required min duration (if any)
     if (current_msg->duration > 0 && (millis() - current_msg->last_displayed < current_msg->duration * 1000) ){
       // keep scrolling from the right side for the requested duration
       _start_offset = bitmapcfg.w;
       _start_us = target_us;
-      off_units = (int64_t)_start_offset * 1000000LL;
+      _start_frame = display_frame_counter();
+      new_offset = bitmapcfg.w;
     } else {
       // requeue or discard message
       requeue_counter();
@@ -219,58 +242,15 @@ void TextQScroller::render(LedFB_GFX *gfx){
     }
   }
 
-  // integer floor + 16-bit fractional part
-  int64_t floor_off = off_units / 1000000LL;
-  int64_t rem = off_units % 1000000LL;
-  if (rem < 0){ --floor_off; rem += 1000000LL; }
-  int off_i = (int)floor_off;
-  uint16_t frac = (uint16_t)((rem * 65536LL) / 1000000LL);
-  if (frac >= 65535) frac = 65535;
-  _scroll_frac = frac;
-
-  if (off_i != _cur_offset){
-    _cur_offset = off_i;
+  if (new_offset != _cur_offset){
+    _cur_offset = new_offset;
     textmask->fillScreen(0);
-    // canvas is 1px wider; bit 0 is logical screen column -1
-    textmask->setCursor(_cur_offset + 1, bitmapcfg.h - bitmapcfg.baseline_shift_y);
+    textmask->setCursor(_cur_offset, bitmapcfg.h - bitmapcfg.baseline_shift_y);
     textmask->print(current_msg->msg.data());
   }
 
-  auto canvas = display.getCanvas();
-  if (!canvas || !textmask) return;
-  const uint8_t* fb = textmask->getFramebuffer();
-  if (!fb) return;
-  const int W = bitmapcfg.w;
-  const int H = bitmapcfg.h;
-  const int bpr = (W + 1 + 7) / 8;
-  const int cw = canvas->w();
-  const int ch = canvas->h();
-  const CRGB front = LedFB_GFX::colorCRGB(bitmapcfg.color);
-  const uint8_t bgfade = bitmapcfg.alpha_bg;
-
-  for (int j = 0; j < H; ++j){
-    const int sy = bitmapcfg.y + j;
-    if (sy < 0 || sy >= ch) continue;
-    const uint8_t* row = fb + j * bpr;
-    for (int i = 0; i < W; ++i){
-      const int sx = bitmapcfg.x + i;
-      if (sx < 0 || sx >= cw) continue;
-      // mask column i+1 is the current pixel at integer offset, column i is
-      // the pixel to its left that blends in as the fractional part grows
-      const uint8_t b0 = (row[(i + 1) >> 3] & (0x80 >> ((i + 1) & 7))) ? 255 : 0;
-      const uint8_t b1 = (row[i >> 3] & (0x80 >> (i & 7))) ? 255 : 0;
-      const uint32_t cov = ((uint32_t)(65535 - frac) * b0 + (uint32_t)frac * b1 + 32768u) >> 16;
-      CRGB &px = canvas->at(sx, sy);
-      if (cov == 0){
-        px.nscale8(bgfade);
-      } else if (cov >= 255){
-        px = front;
-      } else {
-        px.nscale8(bgfade);
-        nblend(px, front, (uint8_t)cov);
-      }
-    }
-  }
+  // draw overlay
+  gfx->drawBitmap_bgfade(bitmapcfg.x, bitmapcfg.y, textmask->getFramebuffer(), bitmapcfg.w, bitmapcfg.h, bitmapcfg.color, bitmapcfg.alpha_bg );
 }
 
 bool TextQScroller::load_next_msg(){
@@ -279,10 +259,10 @@ bool TextQScroller::load_next_msg(){
     // reset string position to the right side of the canvas
     _start_offset = bitmapcfg.w;
     _cur_offset = bitmapcfg.w + 1;   // force redraw of the new message
-    _scroll_frac = 0;
     // start scrolling at the next panel frame
     _start_us = display_next_frame_time_us();
     if (_start_us <= 0) _start_us = esp_timer_get_time();
+    _start_frame = display_frame_counter();
     current_msg->last_displayed = millis();
 
     // find text string width
@@ -295,14 +275,6 @@ bool TextQScroller::load_next_msg(){
 void TextQScroller::load_cfg(JsonVariantConst cfg){
   _scrollrate = cfg[T_rate] | 10;
   TextQRenderer::load_cfg(cfg);
-  // Use a 1px wider canvas: column 0 holds logical screen column -1 for
-  // sub-pixel blending at the left edge.
-  std::lock_guard<std::mutex> lock(mtx);
-  textmask = std::make_unique<Arduino_Canvas_Mono>(bitmapcfg.w + 1, bitmapcfg.h, nullptr);
-  textmask->begin();
-  textmask->setUTF8Print(true);
-  textmask->setTextWrap(false);
-  textmask->setFont(fonts.at(bitmapcfg.font_index));
 }
 
 

@@ -170,14 +170,13 @@ public:
 private:
   // full length of a text in pixels if drawn on canvas
   uint16_t _txt_pixlen;
-  int _cur_offset{0};          // integer cursor used to render textmask
+  int _cur_offset{0};
   int _start_offset{0};
   // px per second
   int _scrollrate;
-  // start time of current scroll pass, in display frame-clock microseconds
+  // start time/frame of current scroll pass
   int64_t _start_us{0};
-  // 16-bit sub-pixel fraction for antialiased horizontal scrolling
-  uint16_t _scroll_frac{0};
+  uint32_t _start_frame{0};
 
   void render(LedFB_GFX *gfx) override;
   bool load_next_msg() override;

@@ -60,11 +60,23 @@ An object file for LED output devices, backends and buffers
 portMUX_TYPE g_frame_clk_mux = portMUX_INITIALIZER_UNLOCKED;
 int64_t g_frame_last_us = 0;
 int64_t g_frame_period_us = 0;
+uint32_t g_frame_seq = 0;
 
 void display_frame_clock_mark(int64_t now_us, int64_t period_us) {
     portENTER_CRITICAL(&g_frame_clk_mux);
-    g_frame_last_us = now_us;
-    g_frame_period_us = period_us;
+    if (!now_us) {
+        g_frame_last_us = 0;
+        g_frame_period_us = 0;
+        g_frame_seq = 0;
+    } else {
+        if (g_frame_last_us > 0) {
+            int64_t dt = now_us - g_frame_last_us;
+            if (dt > 1000 && dt < 500000) g_frame_period_us = dt;
+        }
+        if (!g_frame_period_us) g_frame_period_us = period_us;
+        g_frame_last_us = now_us;
+        ++g_frame_seq;
+    }
     portEXIT_CRITICAL(&g_frame_clk_mux);
 }
 
@@ -82,6 +94,22 @@ int64_t display_next_frame_time_us() {
         next = last + k * period;
     }
     return next;
+}
+
+int64_t display_frame_period_us() {
+    int64_t period;
+    portENTER_CRITICAL(&g_frame_clk_mux);
+    period = g_frame_period_us;
+    portEXIT_CRITICAL(&g_frame_clk_mux);
+    return period;
+}
+
+uint32_t display_frame_counter() {
+    uint32_t seq;
+    portENTER_CRITICAL(&g_frame_clk_mux);
+    seq = g_frame_seq;
+    portEXIT_CRITICAL(&g_frame_clk_mux);
+    return seq;
 }
 
 namespace {
