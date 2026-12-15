@@ -31,6 +31,9 @@
 #include <LittleFS.h>
 #include <cstdarg>
 #include "gdma_lcd_parallel16.hpp"
+#ifdef FM6373_FPS_DEBUG
+#include <esp_timer.h>
+#endif
 
 class FM6373_DisplayEngine : public DisplayEngine<CRGB> {
 public:
@@ -105,7 +108,17 @@ private:
     FM6373Bus::config_t _cfg{};
     uint16_t *row_buf[2] = {nullptr, nullptr};
 
-    CRGB snap[2][W * H];
+    CRGB *snap = nullptr;                // double snapshot in internal RAM
+
+    // Fast generator tables: scan bits per 7168-clock period and 8-bit
+    // colour value -> 8-clock S-PWM bit sequence. Hot tables live in internal
+    // RAM (the engine object itself is allocated from PSRAM by new).
+    static constexpr uint32_t SCAN_PERIOD = 7168;   // lcm(112, 128, 64 A-pulses)
+    uint16_t *_scan_up = nullptr;        // with LAT (upload part of the frame)
+    uint16_t *_scan_run = nullptr;       // free-run tail, no LAT
+    uint16_t _bitseq8[256]{};            // 8-bit value -> reversed 8 bits
+    uint16_t _mask8[8]{};                // RGB bits -> lane masks
+
     volatile int snap_idx = 0;
     volatile bool snap_ready = false;
     volatile bool snap_writing = false;
@@ -248,6 +261,12 @@ private:
     static void fill_cb(uint16_t *buf, void *arg) {
         auto *e = static_cast<FM6373_DisplayEngine *>(arg);
         const size_t off = e->next_off;
+#ifdef FM6373_FPS_DEBUG
+        static uint32_t fill_sum = 0, fill_max = 0, fill_n = 0;
+        static uint32_t cyc_sum = 0, cyc_n = 0;
+        const int64_t fill_t0 = esp_timer_get_time();
+        const uint32_t cyc0 = (uint32_t)ESP.getCycleCount();
+#endif
 
         if (off + ROW_WORDS >= (size_t)FRAME_CLOCKS) {
             // Frame boundary: publish the newest snapshot.
@@ -263,56 +282,113 @@ private:
                 static uint32_t last_ms = 0, last_frames = 0;
                 uint32_t now = millis();
                 if (now - last_ms >= 5000) {
-                    Serial0.printf("FM6373: pclk=%u Hz, fps=%u\n",
+                    Serial0.printf("FM6373: pclk=%u Hz, fps=%u fill_avg=%u us fill_max=%u us cyc=%u\n",
                         (unsigned)e->_p.pclk,
-                        (unsigned)((e->_frames - last_frames) * 1000 / (now - last_ms)));
+                        (unsigned)((e->_frames - last_frames) * 1000 / (now - last_ms)),
+                        fill_n ? (unsigned)(fill_sum / fill_n) : 0,
+                        (unsigned)fill_max,
+                        cyc_n ? (unsigned)(cyc_sum / cyc_n) : 0);
                     last_frames = e->_frames;
                     last_ms = now;
+                    fill_sum = fill_max = fill_n = 0;
+                    cyc_sum = cyc_n = 0;
                 }
             }
 #endif
         }
 
-        const CRGB *src = e->snap[e->snap_idx];
         uint32_t t = (uint32_t)off;
-        uint32_t ph = t % 112;
         int i = 0;
-        while (i < ROW_WORDS) {
-            const uint32_t r = t >> 11;
-            const uint32_t p = t & 2047;
-            const uint32_t ch = p >> 7;
-            const uint32_t k = (p >> 4) & 7;
-            const uint32_t bp = p & 15;
 
-            uint32_t vr = 0, vg = 0, vb = 0;
-            bool has_data = r < H;
-            if (has_data) {
-                // Full 128-pixel row on both lanes (8 chips x 16 channels).
-                const uint32_t x = (k << 4) + ch;
-                const CRGB c = src[((r + 1) & (H - 1)) * W + x];
-                vr = (uint32_t)c.r << 3;
-                vg = (uint32_t)c.g << 3;
-                vb = (uint32_t)c.b << 3;
-            }
+        {
+            const CRGB *src = e->snap + (size_t)e->snap_idx * W * H;
+            uint32_t sph = t % SCAN_PERIOD;
+            bool up = t < UPLOAD_CLOCKS;
 
-            uint32_t n = 16 - bp;
-            if (n > (uint32_t)(ROW_WORDS - i)) n = (uint32_t)(ROW_WORDS - i);
+            while (i < ROW_WORDS) {
+                const uint32_t bp = t & 15;
+                const uint32_t avail_frame = FRAME_CLOCKS - t;
+                const uint32_t avail_buf = (uint32_t)(ROW_WORDS - i);
 
-            for (uint32_t j = 0; j < n; ++j) {
-                uint16_t w = scan_bits(t, ph);
-                const int bit = 10 - (int)(bp + j);
-                if (has_data && bit >= 0) {
-                    if ((vr >> bit) & 1)  w |= W_R0 | W_R1;
-                    if ((vg >> bit) & 1)  w |= W_G0 | W_G1;
-                    if ((vb >> bit) & 1)  w |= W_B0 | W_B1;
+                // Fast aligned 16-clock pixel block (8 data clocks + 8 blank).
+                if (bp == 0 && avail_buf >= 16 && avail_frame >= 16 &&
+                    sph <= SCAN_PERIOD - 16) {
+                    if (t == UPLOAD_CLOCKS) up = false;
+                    const uint32_t r = t >> 11;
+                    const uint32_t p = t & 2047;
+                    const uint16_t *sc = (up ? e->_scan_up : e->_scan_run) + sph;
+                    if (r < H) {
+                        const uint32_t x = (((p >> 4) & 7) << 4) + (p >> 7);
+                        const CRGB c = src[(((r + 1) & (H - 1)) * W) + x];
+                        uint32_t rs = e->_bitseq8[c.r];
+                        uint32_t gs = e->_bitseq8[c.g];
+                        uint32_t bs = e->_bitseq8[c.b];
+                        uint16_t *o = buf + i;
+                        for (int j = 0; j < 8; ++j) {
+                            const uint32_t mi = (rs & 1) | ((gs & 1) << 1) | ((bs & 1) << 2);
+                            o[j] = (uint16_t)(sc[j] | e->_mask8[mi]);
+                            rs >>= 1; gs >>= 1; bs >>= 1;
+                        }
+                        memcpy(o + 8, sc + 8, 16);
+                    } else {
+                        memcpy(buf + i, sc, 32);
+                    }
+                    i += 16;
+                    t += 16;
+                    sph += 16;
+                    if (sph == SCAN_PERIOD) sph = 0;
+                    continue;
                 }
-                buf[i++] = w;
 
-                ++t;
-                if (++ph == 112) ph = 0;
-                if (t >= FRAME_CLOCKS) { t = 0; ph = 0; }
+                // General (partial / frame-boundary / buffer-end) block.
+                uint32_t n = 16 - bp;
+                if (n > avail_buf) n = avail_buf;
+                if (n > avail_frame) n = avail_frame;
+
+                const uint32_t r = t >> 11;
+                const uint32_t p = t & 2047;
+                const uint32_t ch = p >> 7;
+                const uint32_t k = (p >> 4) & 7;
+                uint32_t rs = 0, gs = 0, bs = 0;
+                if (r < H) {
+                    const CRGB c = src[(((r + 1) & (H - 1)) * W) + ((k << 4) + ch)];
+                    rs = e->_bitseq8[c.r];
+                    gs = e->_bitseq8[c.g];
+                    bs = e->_bitseq8[c.b];
+                }
+                rs >>= bp; gs >>= bp; bs >>= bp;
+                uint32_t nd = (bp < 8) ? (8 - bp) : 0;
+                if (nd > n) nd = n;
+
+                for (uint32_t j = 0; j < nd; ++j) {
+                    const uint32_t mi = (rs & 1) | ((gs & 1) << 1) | ((bs & 1) << 2);
+                    const uint16_t scan = up ? e->_scan_up[sph] : e->_scan_run[sph];
+                    buf[i++] = (uint16_t)(scan | e->_mask8[mi]);
+                    rs >>= 1; gs >>= 1; bs >>= 1;
+                    if (++sph == SCAN_PERIOD) sph = 0;
+                    if (++t == UPLOAD_CLOCKS) up = false;
+                    if (t == FRAME_CLOCKS) { t = 0; sph = 0; up = true; }
+                }
+                for (uint32_t j = nd; j < n; ++j) {
+                    const uint16_t scan = up ? e->_scan_up[sph] : e->_scan_run[sph];
+                    buf[i++] = scan;
+                    if (++sph == SCAN_PERIOD) sph = 0;
+                    if (++t == UPLOAD_CLOCKS) up = false;
+                    if (t == FRAME_CLOCKS) { t = 0; sph = 0; up = true; }
+                }
             }
         }
+
+#ifdef FM6373_FPS_DEBUG
+        {
+            const uint32_t us = (uint32_t)(esp_timer_get_time() - fill_t0);
+            const uint32_t cyc = (uint32_t)ESP.getCycleCount() - cyc0;
+            fill_sum += us;
+            if (us > fill_max) fill_max = us;
+            fill_n++;
+            cyc_sum += cyc; cyc_n++;
+        }
+#endif
 
         e->next_off = off + ROW_WORDS;
         if (e->next_off >= (size_t)FRAME_CLOCKS) e->next_off -= (size_t)FRAME_CLOCKS;
@@ -326,7 +402,7 @@ private:
         const int w = 1 - snap_idx;
         portEXIT_CRITICAL(&snap_mux);
 
-        CRGB *dst = snap[w];
+        CRGB *dst = snap + (size_t)w * W * H;
         if (_brt == 255) {
             memcpy(dst, src.data(), sizeof(CRGB) * W * H);
         } else {
@@ -379,8 +455,43 @@ public:
             row_buf[i] = (uint16_t *)heap_caps_aligned_alloc(64, ROW_WORDS * 2,
                                                              MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
         if (!row_buf[0] || !row_buf[1]) return;
-        memset(snap, 0, sizeof(snap));
+
+        snap = (CRGB *)heap_caps_malloc(2 * (size_t)W * H * sizeof(CRGB),
+                                        MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+        _scan_up = (uint16_t *)heap_caps_malloc(SCAN_PERIOD * sizeof(uint16_t),
+                                                MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+        _scan_run = (uint16_t *)heap_caps_malloc(SCAN_PERIOD * sizeof(uint16_t),
+                                                 MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+        if (!snap || !_scan_up || !_scan_run) return;
+        memset(snap, 0, 2 * (size_t)W * H * sizeof(CRGB));
         next_off = 0;
+
+        // Build the fast generator tables. Colour is 8-bit; the old code
+        // shifted it <<3 into the 11-bit S-PWM, so only 8 clocks per pixel
+        // carry data and the remaining 8 are blank.
+        for (int v = 0; v < 256; ++v) {
+            uint16_t seq = 0;
+            for (int j = 0; j < 8; ++j)
+                if (v & (1 << (7 - j))) seq |= (uint16_t)(1u << j);
+            _bitseq8[v] = seq;
+        }
+        _mask8[0] = 0;
+        for (int m = 1; m < 8; ++m) {
+            uint16_t x = 0;
+            if (m & 1) x |= W_R0 | W_R1;
+            if (m & 2) x |= W_G0 | W_G1;
+            if (m & 4) x |= W_B0 | W_B1;
+            _mask8[m] = x;
+        }
+        for (uint32_t tt = 0; tt < SCAN_PERIOD; ++tt) {
+            const uint16_t w = scan_bits(tt, tt % 112);
+            _scan_up[tt] = w;
+            _scan_run[tt] = (uint16_t)(w & ~W_LAT);
+        }
+#ifdef FM6373_FPS_DEBUG
+        Serial0.printf("DBG engine=%p scan=%p snap=%p CPU=%u MHz\n",
+            (void*)this, (void*)_scan_up, (void*)snap, (unsigned)getCpuFrequencyMhz());
+#endif
 
         FM6373Bus::config_t cfg;
         cfg.bus_freq = _p.pclk;
