@@ -123,7 +123,7 @@
 - Читаются `media_title`, `media_artist`, `media_position`,
   `media_duration`, `volume_level`, `entity_picture_local`.
 - 16-МБ сборка: обложка 40×40 из HA media proxy + JPEG-декодер `JPEGDEC`
-  (`-DNOWPLAYING_COVER=1` в `user_dp3264s.ini`).
+  (`-DNOWPLAYING_COVER=1` в `ci_envs.ini`).
 - 4-МБ сборка: без обложки, только текст и прогресс, чтобы не переполнить
   flash.
 
@@ -189,29 +189,35 @@
 
 ### Прочее
 
-- `data/display.json` — готовый профиль панели (пины/размер/драйвер) в LittleFS.
-- `user_dp3264s.ini` — окружение PlatformIO `dp3264s` (ESP32-S3, 16 MB):
-  `MAX_FPS`, `U8G2_WITH_UNICODE`, `NOWPLAYING_COVER`, `EQUALIZER_MIC`,
-  зависимости `JPEGDEC` и `arduinoFFT`.
+- `data/display.json` — профиль панели по умолчанию для S3-сборки (FM6373,
+  driver 7, 1.6 МГц); для Huidu в FS автоматически подмешивается
+  `profiles/hu-wf2/display.json` (64×32, driver 0, пины 33–42).
+- `ci_envs.ini` — две сборки PlatformIO:
+  - `s3_16mb` — ESP32-S3 16 МБ: все драйверы панелей на выбор, обложка
+    Now Playing, эквалайзер, зависимости `JPEGDEC` и `arduinoFFT`;
+  - `hdwf2_16mb` — Huidu HD-WF2 16 МБ: те же возможности и все драйверы,
+    таблица разделов 16 МБ и Huidu-профиль в FS.
+  Пины панели в обеих сборках задаются в веб-интерфейсе.
 - `README_DP3264S.md` — этот файл.
 
 ## Сборка и прошивка
 
 ```bash
-# 16 МБ (обложка Now Playing + I2S-эквалайзер)
-pio run -e dp3264s
-pio run -e dp3264s -t upload --upload-port /dev/ttyACM0
-pio run -e dp3264s -t uploadfs --upload-port /dev/ttyACM0
+# ESP32-S3 16 МБ (все панели на выбор, пины в WebUI)
+pio run -e s3_16mb
+pio run -e s3_16mb -t upload --upload-port /dev/ttyACM0
 
-# 4 МБ (без обложки Now Playing и без микрофона)
-pio run -e esp32S3
-pio run -e esp32S3 -t upload --upload-port /dev/ttyACM0
+# Huidu HD-WF2 16 МБ (все панели на выбор, пины в WebUI)
+pio run -e hdwf2_16mb
+pio run -e hdwf2_16mb -t upload --upload-port /dev/ttyACM0
 ```
 
 Платформа/ядро Arduino и библиотеки скачиваются PlatformIO автоматически
-(нужен интернет). Порт и плату при необходимости поправьте в `user_dp3264s.ini`.
-Полные образы для релизов (`_full.bin`, `_app.bin`, `SHA256SUMS.txt`)
-собираются из этих же env.
+(нужен интернет). Полные factory-образы (`_full.bin`, 16 МБ, с LittleFS)
+и `_app.bin` для OTA собираются из этих же env (`extra/post_buildfactory.py`).
+4-МБ сборки и отдельных сборок под конкретную панель больше нет: все драйверы
+(универсальные HUB75 0–5, FM6373 7, DP3264S DMA 8) входят в обе сборки и
+выбираются в WebUI.
 
 ## Настройки в веб-интерфейсе
 
@@ -224,9 +230,9 @@ pio run -e esp32S3 -t upload --upload-port /dev/ttyACM0
 | R2/G2/B2 | 7 / 8 / 9 |
 | A/B/C/D/E | 13 / 14 / 15 / 16 / -1 |
 | CLK / OE / LAT | 10 / 12 / 11 |
-| Драйвер | **DP3264S DMA** |
-| Глубина цвета | 4 |
-| Частота CLK | не используется (PCLK DMA фиксирован на 5 МГц) |
+| Драйвер | **FM6373 128x64** / **DP3264S DMA** / универсальные HUB75 0–5 |
+| Глубина цвета | 4–6 (для DMA-драйверов фиксируется драйвером) |
+| Частота CLK | не используется (PCLK DMA фиксирован на 5 МГц, FM6373 — 1.6 МГц из поля `fmclk`) |
 | мин. обновление | 60 |
 | затенение LAT | 2 |
 
@@ -244,8 +250,8 @@ pio run -e esp32S3 -t upload --upload-port /dev/ttyACM0
   Для русского выбирайте кириллический шрифт (5×8, 9×16, 8×8 cyr) и ширину поля
   с запасом (например, 120–128 px).
 - **Яркость** — слайдер на главной странице.
-- **MAX_FPS** эффектов задаётся в `user_dp3264s.ini`
-  (`-DMAX_FPS=50`), меняется без правки кода.
+- **MAX_FPS** эффектов задаётся в `ci_envs.ini` (`-DMAX_FPS=50`),
+  меняется без правки кода.
 
 ## Производительность и ограничения
 
