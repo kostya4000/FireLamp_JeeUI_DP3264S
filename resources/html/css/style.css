@@ -549,3 +549,45 @@ example of additional styles for display divs
   content: 'V';
 }
 */
+
+/* поля ввода/подписи/списки — обычным шрифтом, чтобы длинные строки помещались */
+.pure-g [class*=pure-u] label,
+.pure-g [class*=pure-u] select,
+.pure-g [class*=pure-u] option,
+.pure-g [class*=pure-u] input,
+.pure-g [class*=pure-u] textarea{
+	font-weight: normal;
+	font-style: normal;
+}
+.pure-g [class*=pure-u] select,
+.pure-form select,
+.pure-form-stacked select{
+	font-size: 0.9em;
+}
+
+/* выше строки в выпадающих списках */
+.pure-form select,
+.pure-form-stacked select{
+	height: 2.2em;
+	min-height: 2.2em;
+	line-height: 1.3;
+}
+.pure-form select option,
+.pure-form-stacked select option{
+	padding: 0.35em 0.5em;
+}
+
+/* Настройки LED-дисплея: поля ввода и списки — на всю ширину колонки */
+#display_hub75 input[type=number],
+#display_hub75 input[type=text],
+#display_hub75 select{
+	width: 100%;
+	min-width: 0;
+	margin-left: 0;
+	margin-right: 0;
+}
+/* длинные подписи (например FM6373 gain cap) не наезжают на соседнее поле */
+#display_hub75 label{
+	white-space: normal;
+	overflow-wrap: break-word;
+}
