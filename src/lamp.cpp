@@ -111,14 +111,21 @@ void Lamp::lamp_init(){
   // load effect's index
   effwrkr.loadIndex();
 
-  // switch to last running effect
+  // switch to last running effect; if NVS is empty/missing, pick the first
+  // real effect so the panel is not left black after a clean flash
   if (err == ESP_OK) {
     uint32_t eff_idx{DEFAULT_EFFECT_NUM};
-    handle->get_item(V_effect_idx, eff_idx);
+    esp_err_t eerr = handle->get_item(V_effect_idx, eff_idx);
     LOGD(T_lamp, printf, "restore last eff:%u\n", eff_idx);
-    // switch to last running effect
-    if (eff_idx)
+    if (eerr == ESP_OK && eff_idx)
       _switcheffect(effswitch_t::num, false, static_cast<effect_t>(eff_idx));
+    else {
+      LOGI(T_lamp, println, "no saved effect, selecting default");
+      _switcheffect(effswitch_t::next, false, effect_t::empty);
+    }
+  } else {
+    LOGI(T_lamp, println, "NVS state missing, selecting default effect");
+    _switcheffect(effswitch_t::next, false, effect_t::empty);
   }
 
   // set fade flag to fade-in

@@ -222,7 +222,8 @@ pio run -e hdwf2_16mb -t upload --upload-port /dev/ttyACM0
   или прошивки по USB по адресу `0x10000`; настройки и LittleFS сохраняются;
 - `_full.bin` (~1.7 МБ) — объединённый образ bootloader + таблица разделов +
   приложение (без LittleFS): шьётся по USB по адресу `0x0`, раздел LittleFS
-  и пользовательские настройки не затрагивает. Это тот же формат, что был
+  не затрагивает, но **сбрасывает NVS** (Wi-Fi, состояние модулей, яркость и
+  выбранный эффект — как и старые `full`-образы). Это тот же формат, что был
   у `full`-образов до v4.2.10 включительно;
 - `_factory.bin` (16 МБ) — полный образ вместе с LittleFS: для чистой платы
   или восстановления файловой системы, шьётся по адресу `0x0`. Запись 16 МБ
@@ -232,13 +233,13 @@ pio run -e hdwf2_16mb -t upload --upload-port /dev/ttyACM0
 
 ```bat
 :: обновление приложения по USB (быстро, сохраняет FS и настройки)
-esptool --chip esp32s3 --port COM18 --baud 230400 write_flash 0x10000 FireLamp_S3_16MB_v4.2.18_app.bin
+esptool --chip esp32s3 --port COM18 --baud 230400 write_flash 0x10000 FireLamp_S3_16MB_v4.2.19_app.bin
 
-:: объединённый образ без FS (~1.7 МБ, как старые full)
-esptool --chip esp32s3 --port COM18 --baud 230400 write_flash 0x0 FireLamp_S3_16MB_v4.2.18_full.bin
+:: объединённый образ без FS (~1.7 МБ, как старые full; сбрасывает NVS)
+esptool --chip esp32s3 --port COM18 --baud 230400 write_flash 0x0 FireLamp_S3_16MB_v4.2.19_full.bin
 
 :: полный factory-образ с LittleFS (16 МБ, для чистой платы)
-esptool --chip esp32s3 --port COM18 --baud 115200 write_flash 0x0 FireLamp_S3_16MB_v4.2.18_factory.bin
+esptool --chip esp32s3 --port COM18 --baud 115200 write_flash 0x0 FireLamp_S3_16MB_v4.2.19_factory.bin
 ```
 
 Для OTA через WebUI выбирайте только `_app.bin`: `_full.bin` и `_factory.bin`

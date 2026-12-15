@@ -290,9 +290,11 @@ def esp32_create_combined_bin(source, target, env):
     esptool.main(cmd)
 
     # Slim factory image: bootloader + partition table + boot_app0 + app only
-    # (~1.7 MB).  Flash at 0x0; it does not touch the LittleFS partition, so
-    # it preserves user settings and is much less prone to USB-UART write
-    # failures than writing the full 16 MB image.
+    # (~1.7 MB).  Flash at 0x0; it does not touch the LittleFS partition, but
+    # the merged file contains 0xFF padding over NVS (0x9000..0xE000), so NVS
+    # state (Wi-Fi, module enable flags, brightness/effect) is reset.  Use the
+    # app image at 0x10000 to keep both NVS and LittleFS intact.  Still much
+    # less prone to USB-UART write failures than writing the full 16 MB image.
     slim_name = env.subst("$BUILD_DIR/factory_nofs.${PIOENV}.bin")
     slim_cmd = [
         "--chip", chip,
