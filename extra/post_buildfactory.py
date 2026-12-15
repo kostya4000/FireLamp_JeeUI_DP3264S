@@ -288,6 +288,27 @@ def esp32_create_combined_bin(source, target, env):
 
     print('Using esptool.py arguments: %s' % ' '.join(cmd))
     esptool.main(cmd)
+
+    # Slim factory image: bootloader + partition table + boot_app0 + app only
+    # (~1.7 MB).  Flash at 0x0; it does not touch the LittleFS partition, so
+    # it preserves user settings and is much less prone to USB-UART write
+    # failures than writing the full 16 MB image.
+    slim_name = env.subst("$BUILD_DIR/factory_nofs.${PIOENV}.bin")
+    slim_cmd = [
+        "--chip", chip,
+        "merge-bin",
+        "-o", slim_name,
+        "--flash-mode", flash_mode,
+        "--flash-freq", flash_freq,
+        "--flash-size", flash_size,
+    ]
+    for section in sections:
+        sect_adr, sect_file = section.split(" ", 1)
+        slim_cmd += [sect_adr, sect_file]
+    slim_cmd += [hex(app_offset), firmware_name]
+    print('Generating slim factory image (no LittleFS): ' + slim_name)
+    esptool.main(slim_cmd)
+
     # rename firmware image before uploading to artifactory
     os.rename(firmware_name, env.subst("$BUILD_DIR/${PROGNAME}.${PIOENV}.bin"))
 
