@@ -33,9 +33,17 @@ import subprocess
 from os.path import join
 from genericpath import exists
 from colorama import Fore, Back, Style
+from pathlib import Path
+from platformio.project.config import ProjectConfig
+projectconfig = ProjectConfig.get_instance()
 
 sys.path.append(join(platform.get_package_dir("tool-esptoolpy")))
 import esptool
+
+try:
+    from littlefs import LittleFS
+except ImportError:
+    LittleFS = None
 
 #print("=== Environment variables ===")
 #for key, value in sorted(os.environ.items()):
@@ -104,18 +112,90 @@ def esp32_build_filesystem(fs_size):
     if not os.listdir(filesystem_dir):
         print("No files added -> will NOT create littlefs.bin and NOT overwrite fs partition!")
         return False
-    tool =  env.subst(env["PROJECT_PACKAGES_DIR"]) + "/tool-mklittlefs/mklittlefs"
-    if not exists(tool):
-        tool = env.subst("$MKFSTOOL")
-    print("Running command: %s -c %s -s %s %s" % (tool,filesystem_dir,fs_size,join(env.subst("$BUILD_DIR"),"littlefs.bin")))
-    cmd = (tool,"-c",filesystem_dir,"-s",fs_size,join(env.subst("$BUILD_DIR"),"littlefs.bin"))
-    returncode = subprocess.call(cmd, shell=False)
+    fs_bin = join(env.subst("$BUILD_DIR"), "littlefs.bin")
+    fs_bytes = int(fs_size, 0)
+    build_ok = False
+
+    # Build the image with littlefs-python using the on-disk version declared
+    # in platformio.ini (board_build.littlefs_version = 2.0).  The bundled
+    # PlatformIO mklittlefs 4.0 writes disk version 2.1 which the Arduino
+    # LittleFS in this core refuses to mount, causing begin(true) to format
+    # the partition and lose all user configuration on boot.
+    if LittleFS is not None:
+        try:
+            ver = "2.0"
+            for section in ("env:" + env.subst("$PIOENV"), "common"):
+                if projectconfig.has_option(section, "board_build.littlefs_version"):
+                    ver = projectconfig.get(section, "board_build.littlefs_version").strip()
+                    break
+            parts = ver.split(".")
+            disk_version = (int(parts[0]) << 16) | (int(parts[1]) if len(parts) > 1 else 0)
+            block_size = 4096
+            fs = LittleFS(
+                block_size=block_size,
+                block_count=fs_bytes // block_size,
+                read_size=1,
+                prog_size=1,
+                cache_size=block_size,
+                lookahead_size=32,
+                block_cycles=500,
+                name_max=64,
+                disk_version=disk_version,
+                mount=False,
+            )
+            fs.format()
+            fs.mount()
+            src = Path(filesystem_dir)
+            for item in sorted(src.rglob("*")):
+                rel = item.relative_to(src).as_posix()
+                if item.is_dir():
+                    fs.makedirs(rel, exist_ok=True)
+                else:
+                    if "/" in rel:
+                        fs.makedirs(rel.rsplit("/", 1)[0], exist_ok=True)
+                    with fs.open(rel, "wb") as dst:
+                        dst.write(item.read_bytes())
+                try:
+                    fs.setattr(rel, "t", int(item.stat().st_mtime).to_bytes(4, "little"))
+                except Exception:
+                    pass
+            with open(fs_bin, "wb") as f:
+                f.write(fs.context.buffer)
+            print("Built LittleFS image %s (%d bytes, disk version %d.%d, %d files)" %
+                  (fs_bin, len(fs.context.buffer), disk_version >> 16, disk_version & 0xffff,
+                   sum(1 for _ in src.rglob("*") if _.is_file())))
+            build_ok = True
+        except Exception as e:
+            print("littlefs-python build failed:", e)
+
+    if not build_ok:
+        tool = env.subst(env["PROJECT_PACKAGES_DIR"]) + "/tool-mklittlefs/mklittlefs"
+        if not exists(tool):
+            tool = env.subst("$MKFSTOOL")
+        print("Running command: %s -c %s -s %s %s" % (tool, filesystem_dir, fs_size, fs_bin))
+        cmd = (tool, "-c", filesystem_dir, "-s", fs_size, fs_bin)
+        returncode = subprocess.call(cmd, shell=False)
+        build_ok = (returncode == 0)
+        if not build_ok:
+            print("mklittlefs failed with code", returncode)
+
     if tmp_dir and os.path.exists(tmp_dir):
         shutil.rmtree(tmp_dir)
-    if returncode != 0:
-        print("mklittlefs failed with code", returncode)
-        return False
-    return True
+
+    if build_ok and exists(fs_bin):
+        try:
+            with open(fs_bin, "rb") as f:
+                hdr = f.read(24)
+            if len(hdr) >= 24 and hdr[8:16] == b"littlefs":
+                dver = int.from_bytes(hdr[0x14:0x18], "little")
+                if dver != 0x00020000:
+                    print("ERROR: filesystem disk version 0x%08x is not 2.0; "
+                          "firmware will fail to mount it!" % dver)
+                    build_ok = False
+        except Exception as e:
+            print("filesystem header check failed:", e)
+            build_ok = False
+    return build_ok
 
 def esp32_create_combined_bin(source, target, env):
     print("Generating combined binary for serial flashing")
