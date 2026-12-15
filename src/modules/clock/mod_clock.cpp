@@ -54,6 +54,8 @@ ClockModule::ClockModule() : GenericModuleProfiles(T_clock) {
 }
 
 ClockModule::~ClockModule(){
+  _started = false;
+  disable();
   display.detachOverlay( clk.cb.id );
   display.detachOverlay( date.cb.id );
 
@@ -72,8 +74,11 @@ void ClockModule::load_cfg(JsonVariantConst cfg){
   // grab a lock on bitmap canvas
   std::lock_guard<std::mutex> lock(mtx);
 
-  // try to detach any existing overlay
+  // detach old overlays/canvases before building new masks
   display.detachOverlay(clk.cb.id);
+  display.detachOverlay(date.cb.id);
+  clk.cb.callback = nullptr;
+  date.cb.callback = nullptr;
   _textmask_clk.reset();
 
   // clk
@@ -146,8 +151,6 @@ void ClockModule::load_cfg(JsonVariantConst cfg){
       LOGV(T_clock, println, "Use bg dim mixer");
   }
 
-  display.attachOverlay( clk.cb );
-
   // date
   date_show = cfg[P_date];
   date.x = cfg[T_x2pos];
@@ -164,8 +167,6 @@ void ClockModule::load_cfg(JsonVariantConst cfg){
     date.datefmt = cfg[T_datefmt].as<const char*>();
 
 
-  // detach existing date overlay
-  display.detachOverlay(date.cb.id);
   _textmask_date.reset();
 
   if (date_show){
@@ -180,8 +181,11 @@ void ClockModule::load_cfg(JsonVariantConst cfg){
       gfx->drawBitmap_bgfade(date.x, date.y, _textmask_date->getFramebuffer(), date.w, date.h, date.color, date.alpha_bg);
     };
     LOGV(T_clock, printf, "date overlay: %u\n", (size_t)&date);
-    display.attachOverlay( date.cb );
   }
+
+  // if the module is already running, reattach the overlays to the new masks
+  if (_started && _lamp_on)
+    _attach_overlays();
 
   redraw = true;
 
@@ -355,16 +359,44 @@ void ClockModule::_print_date(std::tm *tm){
   //LOGD(T_Module, printf, "Date: %s, font:%u, clr:%u, bounds: %d %d %u %u\n", result, date.font_index, date.color, x, y, date.maxW, h);
 }
 
-void ClockModule::start(){
-  // run Task scheduler
+void ClockModule::_attach_overlays(){
+  if (!_lamp_on) return;
+  if (clk.cb.callback)
+    display.attachOverlay(clk.cb);
+  if (date_show && date.cb.callback)
+    display.attachOverlay(date.cb);
+}
+
+void ClockModule::_detach_overlays(){
+  display.detachOverlay(clk.cb.id);
+  display.detachOverlay(date.cb.id);
+}
+
+void ClockModule::_resume(){
+  if (!_textmask_clk) return;   // config not loaded yet
+  redraw = true;
+  _attach_overlays();
   enable();
+}
+
+void ClockModule::_pause(){
+  disable();
+  _detach_overlays();
+}
+
+void ClockModule::start(){
+  _started = true;
+  LOGI(T_clock, println, "clock module started");
+  if (_lamp_on)
+    _resume();
   // request lamp's status to discover it's power state
   EVT_POST(LAMP_GET_EVENTS, e2int(evt::lamp_t::pwr));
 }
 
 void ClockModule::stop(){
-  // stop Task scheduler
-  disable();
+  _started = false;
+  _pause();
+  LOGI(T_clock, println, "clock module stopped, overlays detached");
 }
 
 void ClockModule::_event_hndlr(void* handler, esp_event_base_t base, int32_t id, void* event_data){
@@ -380,13 +412,17 @@ void ClockModule::_lmpChEventHandler(esp_event_base_t base, int32_t id, void* da
   switch (static_cast<evt::lamp_t>(id)){
     // Power control
     case evt::lamp_t::pwron :
-      LOGI(T_clock, println, "activate module");
-      redraw = true;
-      enable();
+      _lamp_on = true;
+      if (_started){
+        LOGI(T_clock, println, "activate module");
+        _resume();
+      }
       break;
     case evt::lamp_t::pwroff :
-      LOGI(T_clock, println, "suspend module");
-      stop();
+      _lamp_on = false;
+      if (_started)
+        LOGI(T_clock, println, "suspend module");
+      _pause();
       break;
     default:;
   }
