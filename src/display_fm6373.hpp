@@ -43,7 +43,7 @@ public:
         int8_t r1{7}, g1{8}, b1{9};      // RGB2 lane (right half)
         int8_t clk{10}, lat{11}, oe{12};
         int8_t a{13}, b{14}, c{15};      // TC7559: A=LCK, B=BK, C=DIN
-        uint32_t pclk{1600000};          // LCD_CAM clock, Hz
+        uint32_t pclk{5000000};          // LCD_CAM clock, Hz
         uint8_t  gain{255};              // FM6373 current gain cap (0..255)
     };
 
@@ -346,7 +346,7 @@ private:
 public:
     explicit FM6373_DisplayEngine(const Pins &pins) : _p(pins) {
         if (_p.pclk < 400000)  _p.pclk = 400000;
-        if (_p.pclk > 5000000) _p.pclk = 5000000;
+        if (_p.pclk > 8000000) _p.pclk = 8000000;
 
         canvas = std::make_shared<PixelDataBuffer<CRGB>>((size_t)W * H);
 #ifdef FM6373_FPS_DEBUG

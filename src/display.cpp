@@ -95,9 +95,9 @@ void hub75_read_pins(const JsonDocument &doc, Hub75Pins &p) {
     p.clk = hub75_pin(h[T_CLK], p.clk);
     p.oe  = hub75_pin(h[T_OE],  p.oe);
     p.lat = hub75_pin(h[T_LAT], p.lat);
-    p.fmclk = (uint32_t)(h[T_fmclk] | 1600) * 1000;
+    p.fmclk = (uint32_t)(h[T_fmclk] | 5000) * 1000;
     if (p.fmclk < 500000)  p.fmclk = 500000;
-    if (p.fmclk > 5000000) p.fmclk = 5000000;
+    if (p.fmclk > 8000000) p.fmclk = 8000000;
     p.fmgain = (uint8_t)(h[T_fmgain] | 255);
 }
 

@@ -1,1 +1,1 @@
-{"hub75":{"width":128,"height":64,"R1":4,"G1":5,"B1":6,"R2":7,"G2":8,"B2":9,"A":13,"B":14,"C":15,"D":-1,"E":-1,"CLK":10,"OE":12,"LAT":11,"clkphase":false,"driver":7,"clkrate":8000000,"colordpth":6,"minrr":60,"latblank":2,"fmclk":1600},"dtype":1}
+{"hub75":{"width":128,"height":64,"R1":4,"G1":5,"B1":6,"R2":7,"G2":8,"B2":9,"A":13,"B":14,"C":15,"D":-1,"E":-1,"CLK":10,"OE":12,"LAT":11,"clkphase":false,"driver":7,"clkrate":8000000,"colordpth":6,"minrr":60,"latblank":2,"fmclk":5000},"dtype":1}

@@ -89,7 +89,7 @@ struct Hub75Pins {
     int8_t r2{7}, g2{8}, b2{9};
     int8_t a{13}, b{14}, c{15}, d{16}, e{-1};
     int8_t clk{10}, oe{12}, lat{11};
-    uint32_t fmclk{1600000};   // FM6373 LCD_CAM clock, Hz
+    uint32_t fmclk{5000000};   // FM6373 LCD_CAM clock, Hz
     uint8_t  fmgain{255};      // FM6373 current gain cap (0..255)
 };
 
