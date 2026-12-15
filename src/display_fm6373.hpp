@@ -109,7 +109,8 @@ private:
     FM6373Bus::config_t _cfg{};
     uint16_t *row_buf[2] = {nullptr, nullptr};
 
-    CRGB *snap = nullptr;                // double snapshot in internal RAM
+    static constexpr int SNAPS = 3;      // triple snapshot in internal RAM
+    CRGB *snap = nullptr;
 
     // Fast generator tables: scan bits per 7168-clock period and 8-bit
     // colour value -> 8-clock S-PWM bit sequence. Hot tables live in internal
@@ -120,9 +121,10 @@ private:
     uint16_t _bitseq8[256]{};            // 8-bit value -> reversed 8 bits
     uint16_t _mask8[8]{};                // RGB bits -> lane masks
 
-    volatile int snap_idx = 0;
+    volatile int snap_idx = 0;           // buffer currently sent to the panel
+    volatile int snap_ready_idx = 0;     // newest complete snapshot
+    volatile int snap_write_idx = 0;     // buffer engine_show is filling
     volatile bool snap_ready = false;
-    volatile bool snap_writing = false;
     portMUX_TYPE snap_mux = portMUX_INITIALIZER_UNLOCKED;
     volatile size_t next_off = 0;
     volatile uint32_t _frames = 0;
@@ -270,10 +272,12 @@ private:
 #endif
 
         if (off + ROW_WORDS >= (size_t)FRAME_CLOCKS) {
-            // Frame boundary: publish the newest snapshot.
+            // Frame boundary: publish the newest complete snapshot.  A
+            // concurrent engine_show may be filling a third buffer; it never
+            // touches snap_ready_idx, so the swap is never delayed/skipped.
             portENTER_CRITICAL(&e->snap_mux);
-            if (e->snap_ready && !e->snap_writing) {
-                e->snap_idx = 1 - e->snap_idx;
+            if (e->snap_ready) {
+                e->snap_idx = e->snap_ready_idx;
                 e->snap_ready = false;
             }
             portEXIT_CRITICAL(&e->snap_mux);
@@ -400,9 +404,11 @@ private:
     void engine_show() override {
         const auto &src = (_active_buff || !backbuff) ? canvas->data() : backbuff->data();
 
+        // Pick a buffer that is neither displayed nor pending ready.
         portENTER_CRITICAL(&snap_mux);
-        snap_writing = true;
-        const int w = 1 - snap_idx;
+        int w = 0;
+        while (w == snap_idx || (snap_ready && w == snap_ready_idx)) ++w;
+        snap_write_idx = w;
         portEXIT_CRITICAL(&snap_mux);
 
         CRGB *dst = snap + (size_t)w * W * H;
@@ -417,8 +423,8 @@ private:
         }
 
         portENTER_CRITICAL(&snap_mux);
+        snap_ready_idx = snap_write_idx;
         snap_ready = true;
-        snap_writing = false;
         portEXIT_CRITICAL(&snap_mux);
     }
 
@@ -459,14 +465,14 @@ public:
                                                              MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
         if (!row_buf[0] || !row_buf[1]) return;
 
-        snap = (CRGB *)heap_caps_malloc(2 * (size_t)W * H * sizeof(CRGB),
+        snap = (CRGB *)heap_caps_malloc(SNAPS * (size_t)W * H * sizeof(CRGB),
                                         MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
         _scan_up = (uint16_t *)heap_caps_malloc(SCAN_PERIOD * sizeof(uint16_t),
                                                 MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
         _scan_run = (uint16_t *)heap_caps_malloc(SCAN_PERIOD * sizeof(uint16_t),
                                                  MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
         if (!snap || !_scan_up || !_scan_run) return;
-        memset(snap, 0, 2 * (size_t)W * H * sizeof(CRGB));
+        memset(snap, 0, SNAPS * (size_t)W * H * sizeof(CRGB));
         next_off = 0;
 
         // Build the fast generator tables. Colour is 8-bit; the old code
