@@ -587,7 +587,7 @@ example of additional styles for display divs
 	margin-right: 0;
 }
 /* длинные подписи (например FM6373 gain cap) не наезжают на соседнее поле */
-#display_hub75 label{
+#display_hub75 label:not(.switch){
 	white-space: normal;
 	overflow-wrap: break-word;
 }
