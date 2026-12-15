@@ -87,7 +87,7 @@ def esp32_build_filesystem(fs_size):
     # Huidu HD-WF2 needs its own 64x32/pins profile instead of the project's
     # default display.json. Overlay it on a temporary copy of data/ so the
     # repository's data dir stays untouched.
-    if env.subst("$PIOENV") == "hdwf2":
+    if env.subst("$PIOENV").startswith("hdwf2"):
         profile_dir = join(env.subst("$PROJECT_DIR"), "profiles", "hu-wf2")
         if os.path.isdir(profile_dir):
             tmp_dir = join(env.subst("$BUILD_DIR"), "hu-wf2-data")
