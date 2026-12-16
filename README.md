@@ -96,7 +96,9 @@ __[CHANGELOG](/CHANGELOG.md)__ | [![PlatformIO CI](https://github.com/vortigont/
   - графический эквалайзер по звуку в комнате: I2S INMP441/ICS-43434
     (BCLK/WS/SD, по умолчанию GPIO18/17/21) или аналоговый MAX9814/MAX4466
     через ADC1 на GPIO1/GPIO2;
-  - стили визуализации из проекта AnimatedPixelClock (MIT), работающие от
+  - стили визуализации из проекта
+    [Keralots/AnimatedPixelClock](https://github.com/Keralots/AnimatedPixelClock)
+    (автор оригинальных модулей — **Keralots**, MIT), работающие от
     микрофона: Classic EQ (3-зонный градиент), Neon Mirror, Phosphor
     Waterfall, Purple LED Stage, Starfield Overdrive, Oscilloscope;
   - FFT на ESP32 (32 полосы), усиление, затухание, пики, позиция/размер
@@ -109,7 +111,8 @@ __[CHANGELOG](/CHANGELOG.md)__ | [![PlatformIO CI](https://github.com/vortigont/
 
 - **Модуль «🕹 Стили часов / PixelClock»**
   - порт анимированных стилей из [Keralots/AnimatedPixelClock](https://github.com/Keralots/AnimatedPixelClock)
-    (MIT) как отдельный модуль-оверлей поверх эффекта;
+    (автор оригинальных модулей — **Keralots**, MIT) как отдельный
+    модуль-оверлей поверх эффекта;
   - 14 стилей: Mario, Standard, Large, Space Invaders, Pong/Arkanoid,
     Pac-Man, Snake, Tetris, Cycle All, Asteroids, Dino Runner,
     Matrix Rain, Bomberman, TRON, Doom Fire (без weather-стиля);
