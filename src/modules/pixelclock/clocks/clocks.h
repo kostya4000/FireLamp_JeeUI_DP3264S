@@ -63,8 +63,9 @@ void formatDate(char* buf, size_t len, const struct tm* t);
 void drawDate(int x, int y, const struct tm* t);
 // Same date with a 1-pixel dark outline (Doom Fire style)
 void drawDateOutline(int x, int y, const struct tm* t);
-// Centered localized weekday row (Standard clock)
-void drawWeekdayCentered(int y, const struct tm* t);
+// Localized weekday text (short/full, RU/EN) at configured/auto position.
+// outline=true adds a 1px dark contour (Doom Fire). No-op when weekdayFmt==0.
+void drawWeekday(int auto_y, const struct tm* t, bool outline = false);
 
 // Digit bounce animation shared by multiple clocks
 void triggerDigitBounce(int digitIndex);

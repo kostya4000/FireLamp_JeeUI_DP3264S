@@ -186,7 +186,8 @@ void displayClockWithPacman() {
   maintainTimeOverride(&timeinfo, pacman_state == PACMAN_PATROL);
 
   // Date at top
-  drawDate((SCREEN_WIDTH - 60) / 2, 4, &timeinfo);
+  if (settings.dateShow)
+    drawDate((SCREEN_WIDTH - 60) / 2, 4, &timeinfo);
   drawMeridiemIndicator(110, 4, displayed_is_pm);
 
   // Draw time digits as pellets
@@ -254,6 +255,7 @@ void displayClockWithPacman() {
   drawPacman((int)pacman_x, (int)pacman_y, pacman_direction, pacman_mouth_frame);
 
   // Draw no-WiFi icon if disconnected
+  drawWeekday(56, &timeinfo);
   if (!wifiConnected) {
     drawNoWiFiIcon(0, 0);
   }

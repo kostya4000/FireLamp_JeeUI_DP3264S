@@ -64,6 +64,7 @@ class NowPlayingModule : public GenericModule {
     bool _auto_hidden{false};
     bool _saved_clock{false};
     bool _saved_tetris{false};
+    bool _saved_pixelclock{false};
     uint32_t _paused_since{0};
     bool _active{false};
     uint32_t _title_ms{0};

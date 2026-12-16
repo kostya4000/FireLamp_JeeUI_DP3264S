@@ -1080,7 +1080,8 @@ void displayClockWithPong() {
   // RENDERING ORDER (back to front):
 
   // 1. Date at top (textSize 1)
-  drawDate((SCREEN_WIDTH - 60) / 2, 4, &timeinfo);
+  if (settings.dateShow)
+    drawDate((SCREEN_WIDTH - 60) / 2, 4, &timeinfo);
   drawMeridiemIndicator(110, 4, displayed_is_pm);
 
   // 2. Digits (with transitions and bounce)
@@ -1095,6 +1096,7 @@ void displayClockWithPong() {
   // 5. Ball(s) (on top)
   drawPongBall();
 
+  drawWeekday(56, &timeinfo);
   // Draw no-WiFi icon if disconnected
   if (!wifiConnected) {
     drawNoWiFiIcon(0, 0);

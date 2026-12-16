@@ -22,6 +22,13 @@ class PixelClockModule : public GenericModule {
     uint16_t _date_color{0xFFFF};
     int16_t _date_x{-1};        // -1 = per-style automatic position
     int16_t _date_y{-1};
+    uint8_t _weekday_fmt{2};    // 0=off, 1=short, 2=full
+    int16_t _weekday_x{-1};
+    int16_t _weekday_y{-1};
+    int16_t _clock_x{-1};       // Standard/Large clock position, -1 = auto
+    int16_t _clock_y{-1};
+    int16_t _cycle_clk_dx{0};   // Cycle All Styles scene shift
+    int16_t _cycle_clk_dy{0};
 
     std::mutex _mtx;
     overlay_cb_t _cb{};

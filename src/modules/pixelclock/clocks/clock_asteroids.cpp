@@ -705,6 +705,7 @@ void displayClockWithAsteroids() {
     drawDate(autoX, 4, &timeinfo);
   }
   drawMeridiemIndicator(110, 4, displayed_is_pm);
+  drawWeekday(56, &timeinfo);
 
   if (!wifiConnected) drawNoWiFiIcon(0, 0);
 }

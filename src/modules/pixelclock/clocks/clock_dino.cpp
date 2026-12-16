@@ -488,6 +488,7 @@ void displayClockWithDino() {
     drawDate((SCREEN_WIDTH - 60) / 2, 4, &timeinfo);
   }
   drawMeridiemIndicator(110, 4, displayed_is_pm);
+  drawWeekday(56, &timeinfo);
 
   if (!wifiConnected) drawNoWiFiIcon(0, 0);
 }

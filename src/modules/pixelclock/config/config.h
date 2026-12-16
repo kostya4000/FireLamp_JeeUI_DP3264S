@@ -87,11 +87,19 @@ struct Settings {
   bool use24Hour;           // 24-hour format
   bool hideAmPm;            // 12-hour format without the AM/PM indicator
   uint8_t dateFormat;       // 0=DD/MM/YYYY, 1=MM/DD/YYYY, 2=YYYY-MM-DD, 3=DD.MM.YYYY
+  bool dateShow;            // show date (all styles)
   uint8_t dateStyle;        // 0=numeric (dateFormat), 1="DD month", 2="DD month YYYY"
   uint8_t dateLang;         // 0=web panel language, 1=RU, 2=EN
   bool dateMonFull;         // true=full month name, false=short
   int16_t dateX;            // date X override, -1 = per-style auto
   int16_t dateY;            // date Y override, -1 = per-style auto
+  uint8_t weekdayFmt;       // 0=off, 1=short (Ср/Wed), 2=full (Среда/Wednesday)
+  int16_t weekdayX;         // weekday X override, -1 = centered
+  int16_t weekdayY;         // weekday Y override, -1 = per-style auto
+  int16_t clockX;           // Standard/Large clock X, -1 = auto
+  int16_t clockY;           // Standard/Large clock Y, -1 = auto
+  int16_t cycleClkDx;       // Cycle All styles: clock scene shift X
+  int16_t cycleClkDy;       // Cycle All styles: clock scene shift Y
   uint8_t clockPosition;    // 0=Center, 1=Left, 2=Right
   int8_t clockOffset;       // Fine-tune clock position (-10 to +10)
   bool showClock;           // Show clock in metrics mode

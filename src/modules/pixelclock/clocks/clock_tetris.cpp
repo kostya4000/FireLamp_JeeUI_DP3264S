@@ -168,10 +168,10 @@ static int tetDateY() {
   return settings.tetrisDatePosition == 1 ? TET_DATE_Y_BOTTOM : TET_DATE_Y_TOP;
 }
 
-// The block game owns the panel, so when it is on the clock is forced centred
-// (or shrunk to a corner) and dateless regardless of the date settings.
+// The date row is independent of the idle block game: when the clock shows a
+// date, the game well is paused/hidden so the digits and date stay readable.
 static bool tetDateShown() {
-  return settings.tetrisShowDate && !tetGameOn();
+  return settings.tetrisShowDate;
 }
 
 static int tetTimeY() {
@@ -767,10 +767,12 @@ void displayClockWithTetris() {
     return;
   }
 
-  // Date (optional; top or bottom) - hidden while the idle game is on
+  // Date (optional; top or bottom). The idle game is hidden while a date is
+  // shown, and returns when the date is turned off.
   if (tetDateShown()) {
     drawDate((SCREEN_WIDTH - 60) / 2, tetDateY(), &timeinfo);
   }
+  drawWeekday(settings.tetrisDatePosition == 1 ? 4 : 56, &timeinfo);
   drawMeridiemIndicator(110, 4, displayed_is_pm);
 
   // Digits
@@ -799,8 +801,8 @@ void displayClockWithTetris() {
     if (tet_frags[i].active) pc_display.fillRect((int)tet_frags[i].x, (int)tet_frags[i].y, 2, 2, digitColor());
   }
 
-  // Idle Tetris game (bottom well)
-  if (settings.tetrisIdleTumble) tetGameDraw();
+  // Idle Tetris game (bottom well) only when the date row is off
+  if (settings.tetrisIdleTumble && !tetDateShown()) tetGameDraw();
 
   if (!wifiConnected) drawNoWiFiIcon(0, 0);
 }

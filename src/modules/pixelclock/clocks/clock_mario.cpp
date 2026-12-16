@@ -119,7 +119,8 @@ void displayClockWithMario() {
   maintainTimeOverride(&timeinfo, mario_state == MARIO_IDLE);
 
   // Date at top
-  drawDate((SCREEN_WIDTH - DATE_DISPLAY_WIDTH) / 2, 4, &timeinfo);
+  if (settings.dateShow)
+    drawDate((SCREEN_WIDTH - DATE_DISPLAY_WIDTH) / 2, 4, &timeinfo);
   drawMeridiemIndicator(110, 4, displayed_is_pm);
 
   // SMB1-style coin counter (top-left, only when encounters enabled)
@@ -182,6 +183,7 @@ void displayClockWithMario() {
     drawCoin(coins[i]);
   }
 
+  drawWeekday(56, &timeinfo);
   // Draw no-WiFi icon if disconnected
   if (!wifiConnected) {
     drawNoWiFiIcon(0, 0);

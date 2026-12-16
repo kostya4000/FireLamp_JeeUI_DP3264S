@@ -289,6 +289,8 @@ void displayClockWithBomberman() {
     }
   }
   drawHero(now);
+  if (settings.dateShow) drawDate((SCREEN_WIDTH - 60) / 2, 4, &t);
+  drawWeekday(56, &t);
   if(!settings.use24Hour) drawMeridiemIndicator(108,3,pm);
   if(!wifiConnected) drawNoWiFiIcon(0,3);
 }

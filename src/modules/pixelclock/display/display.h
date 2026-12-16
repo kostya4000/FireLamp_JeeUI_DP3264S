@@ -11,9 +11,13 @@ class LedFB_GFX;
 
 class PixelClockDisplay {
     LedFB_GFX* _gfx{nullptr};
+    int16_t _ox{0}, _oy{0};   // scene offset (Cycle All Styles)
 public:
     void setTarget(LedFB_GFX* gfx){ _gfx = gfx; }
     LedFB_GFX* target() const { return _gfx; }
+    void setOffset(int16_t x, int16_t y){ _ox = x; _oy = y; }
+    int16_t offX() const { return _ox; }
+    int16_t offY() const { return _oy; }
 
     void clearDisplay();
     void drawPixel(int16_t x, int16_t y, uint16_t color);

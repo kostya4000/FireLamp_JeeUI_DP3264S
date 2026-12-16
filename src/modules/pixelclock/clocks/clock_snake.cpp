@@ -608,5 +608,6 @@ void displayClockWithSnake() {
   pc_display.fillRect(hx, hy, 3, 3, SPRITE_COLOR(COL_SNAKE));
   pc_display.drawPixel(hx + 1 + snake_dir_x, hy + 1 + snake_dir_y, DISPLAY_BLACK);
 
+  drawWeekday(56, &timeinfo);
   if (!wifiConnected) drawNoWiFiIcon(0, 0);
 }

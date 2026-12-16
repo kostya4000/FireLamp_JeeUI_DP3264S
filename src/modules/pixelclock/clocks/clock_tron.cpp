@@ -297,6 +297,8 @@ void displayClockWithTron() {
   drawDuel(now);
   drawDigits(now);
   if(phase!=DUEL) drawBike((int)buildX,(int)buildY,buildDir,bikeColor(builder));
+  if (settings.dateShow) drawDate((SCREEN_WIDTH - 60) / 2, 4, &t);
+  drawWeekday(56, &t);
   if(!settings.use24Hour) drawMeridiemIndicator(110,1,pm);
   if(!wifiConnected) drawNoWiFiIcon(0,0);
 }

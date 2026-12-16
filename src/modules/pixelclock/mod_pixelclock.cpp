@@ -88,15 +88,33 @@ void PixelClockModule::load_cfg(JsonVariantConst cfg) {
     _date_x = cfg["date_x"] | (int)_date_x;
     _date_y = cfg["date_y"] | (int)_date_y;
 
+    int wf = cfg["weekday_fmt"] | _weekday_fmt;
+    if (wf < 0 || wf > 2) wf = 0;
+    _weekday_fmt = (uint8_t)wf;
+    _weekday_x = cfg["weekday_x"] | (int)_weekday_x;
+    _weekday_y = cfg["weekday_y"] | (int)_weekday_y;
+    _clock_x = cfg["clock_x"] | (int)_clock_x;
+    _clock_y = cfg["clock_y"] | (int)_clock_y;
+    _cycle_clk_dx = cfg["cycle_clk_dx"] | (int)_cycle_clk_dx;
+    _cycle_clk_dy = cfg["cycle_clk_dy"] | (int)_cycle_clk_dy;
+
     settings.clockStyle = _style;
     settings.use24Hour = _use24h;
     settings.hideAmPm = _hide_ampm;
     settings.dateFormat = _date_format;
+    settings.dateShow = _show_date;
     settings.dateStyle = _date_style;
     settings.dateLang = _date_lang;
     settings.dateMonFull = _date_mon_full;
     settings.dateX = _date_x;
     settings.dateY = _date_y;
+    settings.weekdayFmt = _weekday_fmt;
+    settings.weekdayX = _weekday_x;
+    settings.weekdayY = _weekday_y;
+    settings.clockX = _clock_x;
+    settings.clockY = _clock_y;
+    settings.cycleClkDx = _cycle_clk_dx;
+    settings.cycleClkDy = _cycle_clk_dy;
     settings.spriteColors[COL_DATE] = _date_color;
     settings.colonBlinkMode = _colon_blink;
     settings.colonBlinkRate = _colon_rate;
@@ -126,6 +144,13 @@ void PixelClockModule::generate_cfg(JsonVariant cfg) const {
     cfg["date_color"] = _date_color;
     cfg["date_x"] = _date_x;
     cfg["date_y"] = _date_y;
+    cfg["weekday_fmt"] = _weekday_fmt;
+    cfg["weekday_x"] = _weekday_x;
+    cfg["weekday_y"] = _weekday_y;
+    cfg["clock_x"] = _clock_x;
+    cfg["clock_y"] = _clock_y;
+    cfg["cycle_clk_dx"] = _cycle_clk_dx;
+    cfg["cycle_clk_dy"] = _cycle_clk_dy;
 }
 
 void PixelClockModule::_draw(LedFB_GFX* gfx) {
@@ -147,17 +172,29 @@ void PixelClockModule::_draw(LedFB_GFX* gfx) {
     settings.use24Hour = _use24h;
     settings.hideAmPm = _hide_ampm;
     settings.dateFormat = _date_format;
+    settings.dateShow = _show_date;
     settings.dateStyle = _date_style;
     settings.dateLang = _date_lang;
     settings.dateMonFull = _date_mon_full;
     settings.dateX = _date_x;
     settings.dateY = _date_y;
+    settings.weekdayFmt = _weekday_fmt;
+    settings.weekdayX = _weekday_x;
+    settings.weekdayY = _weekday_y;
+    settings.clockX = _clock_x;
+    settings.clockY = _clock_y;
+    settings.cycleClkDx = _cycle_clk_dx;
+    settings.cycleClkDy = _cycle_clk_dy;
     settings.spriteColors[COL_DATE] = _date_color;
     settings.colonBlinkMode = _colon_blink;
     settings.colonBlinkRate = _colon_rate;
 
+    pc_display.setOffset(0, 0);
     pc_display.setTarget(gfx);
     pc_display.clearDisplay();
+    if (_style == 9)
+        pc_display.setOffset(_cycle_clk_dx, _cycle_clk_dy);
     pixelclock_render(_style);
+    pc_display.setOffset(0, 0);
     pc_display.setTarget(nullptr);
 }

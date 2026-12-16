@@ -28,8 +28,12 @@ static const char* const _en_mon_short[12] = {
   "Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"};
 static const char* const _ru_wday_full[7] = {
   "Воскресенье","Понедельник","Вторник","Среда","Четверг","Пятница","Суббота"};
+static const char* const _ru_wday_short[7] = {
+  "Вс","Пн","Вт","Ср","Чт","Пт","Сб"};
 static const char* const _en_wday_full[7] = {
   "Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"};
+static const char* const _en_wday_short[7] = {
+  "Sun","Mon","Tue","Wed","Thu","Fri","Sat"};
 
 static bool _dateLangRu() {
   if (settings.dateLang == 1) return true;
@@ -316,16 +320,28 @@ void drawDateOutline(int x, int y, const struct tm* t) {
   pc_display.blitMask(rx, ry, fb, SCREEN_WIDTH, 8, dateColor());
 }
 
-void drawWeekdayCentered(int y, const struct tm* t) {
+void drawWeekday(int auto_y, const struct tm* t, bool outline) {
+  if (!t || settings.weekdayFmt == 0) return;
   bool ru = _dateLangRu();
-  const char* name = (ru ? _ru_wday_full : _en_wday_full)[(t->tm_wday + 7) % 7];
+  bool full = settings.weekdayFmt >= 2;
+  int wd = (t->tm_wday + 7) % 7;
+  const char* name = ru ? (full ? _ru_wday_full[wd] : _ru_wday_short[wd])
+                        : (full ? _en_wday_full[wd] : _en_wday_short[wd]);
   _renderTextMask(name);
   const uint8_t* fb = s_dateMask->getFramebuffer();
   if (!fb) return;
-  int x = (SCREEN_WIDTH - s_dateMaskW) / 2;
+  int x = settings.weekdayX >= 0 ? settings.weekdayX : (SCREEN_WIDTH - s_dateMaskW) / 2;
+  int y = settings.weekdayY >= 0 ? settings.weekdayY : auto_y;
+  if (x < 0) x = 0;
+  if (x + s_dateMaskW > SCREEN_WIDTH) x = SCREEN_WIDTH - s_dateMaskW;
   if (x < 0) x = 0;
   if (y < 0) y = 0;
   if (y + 8 > SCREEN_HEIGHT) y = SCREEN_HEIGHT - 8;
+  if (outline) {
+    for (int dy = -1; dy <= 1; ++dy)
+      for (int dx = -1; dx <= 1; ++dx)
+        if (dx || dy) pc_display.blitMask(x + dx, y + dy, fb, SCREEN_WIDTH, 8, DISPLAY_BLACK);
+  }
   pc_display.blitMask(x, y, fb, SCREEN_WIDTH, 8, dateColor());
 }
 
@@ -442,10 +458,11 @@ void displayStandardClock() {
   char separator = shouldShowColon() ? ':' : ' ';
   sprintf(timeStr, "%02d%c%02d", displayHour, separator, displayMin);
 
-  // Center time
+  // Center time (or use configured Standard clock position)
   int time_width = 5 * 18;  // 5 chars * 18px
-  int time_x = (SCREEN_WIDTH - time_width) / 2;
-  pc_display.setCursor(time_x, 8);
+  int time_x = settings.clockX >= 0 ? settings.clockX : (SCREEN_WIDTH - time_width) / 2;
+  int time_y = settings.clockY >= 0 ? settings.clockY : 8;
+  pc_display.setCursor(time_x, time_y);
   pc_display.setTextColor(digitColor());
   pc_display.print(timeStr);
   pc_display.setTextColor(DISPLAY_WHITE);
@@ -453,10 +470,11 @@ void displayStandardClock() {
   // AM/PM indicator for 12-hour format
   drawMeridiemIndicator(110, 8, isPM);
 
-  drawDate((SCREEN_WIDTH - 60) / 2, 38, &timeinfo);
+  if (settings.dateShow)
+    drawDate((SCREEN_WIDTH - 60) / 2, 38, &timeinfo);
 
-  // Day of week (localized with the date language)
-  drawWeekdayCentered(52, &timeinfo);
+  // Day of week (localized text; optional)
+  drawWeekday(52, &timeinfo);
 
   // Draw no-WiFi icon if disconnected
   if (!wifiConnected) {
@@ -491,9 +509,10 @@ void displayLargeClock() {
   char separator = shouldShowColon() ? ':' : ' ';
   sprintf(timeStr, "%02d%c%02d", displayHour, separator, displayMin);
 
-  // Center time: 5 chars * 24px = 120px, centered in 128px
-  int time_x = (SCREEN_WIDTH - 120) / 2;
-  pc_display.setCursor(time_x, 4);
+  // Center time: 5 chars * 24px = 120px, or configured Large clock position
+  int time_x = settings.clockX >= 0 ? settings.clockX : (SCREEN_WIDTH - 120) / 2;
+  int time_y = settings.clockY >= 0 ? settings.clockY : 4;
+  pc_display.setCursor(time_x, time_y);
   pc_display.setTextColor(digitColor());
   pc_display.print(timeStr);
   pc_display.setTextColor(DISPLAY_WHITE);
@@ -502,7 +521,9 @@ void displayLargeClock() {
   // so it does not collide with the oversized minute digits.
   drawMeridiemIndicator(110, 54, isPM);
 
-  drawDate((SCREEN_WIDTH - 60) / 2, 54, &timeinfo);
+  if (settings.dateShow)
+    drawDate((SCREEN_WIDTH - 60) / 2, 54, &timeinfo);
+  drawWeekday(44, &timeinfo);
 
   // Draw no-WiFi icon if disconnected
   if (!wifiConnected) {

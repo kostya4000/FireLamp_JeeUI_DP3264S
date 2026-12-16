@@ -454,5 +454,6 @@ void displayClockWithMatrixRain() {
     drawMeridiemIndicator(mrx, mry, displayed_is_pm);
   }
 
+  drawWeekday(56, &timeinfo);
   if (!wifiConnected) drawNoWiFiIcon(0, 0);
 }

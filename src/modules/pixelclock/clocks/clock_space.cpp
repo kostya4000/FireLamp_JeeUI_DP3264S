@@ -414,7 +414,8 @@ void displayClockWithSpaceInvader() {
   maintainTimeOverride(&timeinfo, space_state == SPACE_PATROL);
 
   // Date (at top, Y=4)
-  drawDate((SCREEN_WIDTH - 60) / 2, 4, &timeinfo);
+  if (settings.dateShow)
+    drawDate((SCREEN_WIDTH - 60) / 2, 4, &timeinfo);
   drawMeridiemIndicator(110, 4, displayed_is_pm);
 
   // Time digits
@@ -446,6 +447,7 @@ void displayClockWithSpaceInvader() {
   drawSpaceFragments();
 
   // Draw no-WiFi icon if disconnected
+  drawWeekday(56, &timeinfo);
   if (!wifiConnected) {
     drawNoWiFiIcon(0, 0);
   }

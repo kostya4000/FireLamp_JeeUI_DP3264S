@@ -114,20 +114,23 @@ void NowPlayingModule::_save_auto_nvs() {
     if (err != ESP_OK) return;
     handle->set_item("saved_clock", (uint8_t)_saved_clock);
     handle->set_item("saved_tetris", (uint8_t)_saved_tetris);
+    handle->set_item("saved_pixelclock", (uint8_t)_saved_pixelclock);
     handle->commit();
 }
 
 void NowPlayingModule::_load_auto_nvs() {
-    uint8_t clk = 0, tet = 0;
+    uint8_t clk = 0, tet = 0, pc = 0;
     esp_err_t err;
     auto handle = nvs::open_nvs_handle(T_nowplaying, NVS_READONLY, &err);
     if (err == ESP_OK) {
         handle->get_item("saved_clock", clk);
         handle->get_item("saved_tetris", tet);
+        handle->get_item("saved_pixelclock", pc);
     }
     _saved_clock = clk;
     _saved_tetris = tet;
-    _auto_mode = clk || tet;
+    _saved_pixelclock = pc;
+    _auto_mode = clk || tet || pc;
 }
 
 void NowPlayingModule::load_cfg(JsonVariantConst cfg) {
@@ -286,13 +289,16 @@ String NowPlayingModule::_resolve_url(const String& url, const String& base) {
 void NowPlayingModule::_restore_clocks() {
     const bool clk = _saved_clock;
     const bool tet = _saved_tetris;
+    const bool pc = _saved_pixelclock;
     _saved_clock = false;
     _saved_tetris = false;
+    _saved_pixelclock = false;
     _auto_mode = false;
     _paused_since = 0;
     _save_auto_nvs();
     if (clk) zookeeper.start(T_clock);
     if (tet) zookeeper.start(T_tetrisclock);
+    if (pc) zookeeper.start(T_pixelclock);
 }
 
 void NowPlayingModule::_check_pause_timeout() {
@@ -497,13 +503,16 @@ void NowPlayingModule::_poll() {
         if (!_auto_mode) {
             const bool clk = zookeeper.getModuleStatus(T_clock);
             const bool tet = zookeeper.getModuleStatus(T_tetrisclock);
-            if (clk || tet) {
+            const bool pc = zookeeper.getModuleStatus(T_pixelclock);
+            if (clk || tet || pc) {
                 _saved_clock = clk;
                 _saved_tetris = tet;
+                _saved_pixelclock = pc;
                 _auto_mode = true;
                 _save_auto_nvs();
                 if (clk) zookeeper.stop(T_clock);
                 if (tet) zookeeper.stop(T_tetrisclock);
+                if (pc) zookeeper.stop(T_pixelclock);
             }
         }
     } else if (paused) {

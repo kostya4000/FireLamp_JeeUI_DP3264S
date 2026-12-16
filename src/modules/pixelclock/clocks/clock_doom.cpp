@@ -540,6 +540,7 @@ void displayClockWithDoom() {
   if (showMeridiem()) {
     doomOutlineText(110, 4, displayed_is_pm ? "PM" : "AM");
   }
+  drawWeekday(56, &timeinfo, true);
 
   if (!wifiConnected) drawNoWiFiIcon(0, 0);
 }
