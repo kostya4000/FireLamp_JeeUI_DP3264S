@@ -33,6 +33,7 @@ void PixelClockModule::start() {
     std::lock_guard<std::mutex> lock(_mtx);
     _cb.id = (uint32_t)(uintptr_t)this;
     _cb.callback = [this](LedFB_GFX* gfx) { _draw(gfx); };
+    _cb.background = true;   // full-screen style: render below other overlays
     display.attachOverlay(_cb);
     _attached = true;
     _reset_requested = true;
@@ -74,10 +75,29 @@ void PixelClockModule::load_cfg(JsonVariantConst cfg) {
 
     _show_date = cfg["show_date"] | _show_date;
 
+    int ds = cfg["date_style"] | _date_style;
+    if (ds < 0 || ds > 2) ds = 0;
+    _date_style = (uint8_t)ds;
+
+    int dl = cfg["date_lang"] | _date_lang;
+    if (dl < 0 || dl > 2) dl = 0;
+    _date_lang = (uint8_t)dl;
+
+    _date_mon_full = cfg["date_mon"] | _date_mon_full;
+    _date_color = cfg["date_color"] | _date_color;
+    _date_x = cfg["date_x"] | (int)_date_x;
+    _date_y = cfg["date_y"] | (int)_date_y;
+
     settings.clockStyle = _style;
     settings.use24Hour = _use24h;
     settings.hideAmPm = _hide_ampm;
     settings.dateFormat = _date_format;
+    settings.dateStyle = _date_style;
+    settings.dateLang = _date_lang;
+    settings.dateMonFull = _date_mon_full;
+    settings.dateX = _date_x;
+    settings.dateY = _date_y;
+    settings.spriteColors[COL_DATE] = _date_color;
     settings.colonBlinkMode = _colon_blink;
     settings.colonBlinkRate = _colon_rate;
 
@@ -100,6 +120,12 @@ void PixelClockModule::generate_cfg(JsonVariant cfg) const {
     cfg["colon_blink"] = _colon_blink;
     cfg["colon_rate"] = _colon_rate;
     cfg["show_date"] = _show_date;
+    cfg["date_style"] = _date_style;
+    cfg["date_lang"] = _date_lang;
+    cfg["date_mon"] = _date_mon_full ? 1 : 0;
+    cfg["date_color"] = _date_color;
+    cfg["date_x"] = _date_x;
+    cfg["date_y"] = _date_y;
 }
 
 void PixelClockModule::_draw(LedFB_GFX* gfx) {
@@ -121,6 +147,12 @@ void PixelClockModule::_draw(LedFB_GFX* gfx) {
     settings.use24Hour = _use24h;
     settings.hideAmPm = _hide_ampm;
     settings.dateFormat = _date_format;
+    settings.dateStyle = _date_style;
+    settings.dateLang = _date_lang;
+    settings.dateMonFull = _date_mon_full;
+    settings.dateX = _date_x;
+    settings.dateY = _date_y;
+    settings.spriteColors[COL_DATE] = _date_color;
     settings.colonBlinkMode = _colon_blink;
     settings.colonBlinkRate = _colon_rate;
 

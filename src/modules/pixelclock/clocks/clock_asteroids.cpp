@@ -695,11 +695,14 @@ void displayClockWithAsteroids() {
 
   // Optional date row (top), kept above the action
   if (settings.asteroidsShowDate) {
-    int dateX = (SCREEN_WIDTH - 60) / 2;
+    int autoX = (SCREEN_WIDTH - 60) / 2;
+    int dw = datePixelWidth(&timeinfo);
+    int dateX = dateResolveX(autoX, dw);
+    int dateY = dateResolveY(4);
     if (!settings.asteroidsTransparent) {
-      pc_display.fillRect(dateX - 1, 3, 62, 9, DISPLAY_BLACK);
+      pc_display.fillRect(dateX - 1, dateY - 1, dw + 2, 10, DISPLAY_BLACK);
     }
-    drawDate(dateX, 4, &timeinfo);
+    drawDate(autoX, 4, &timeinfo);
   }
   drawMeridiemIndicator(110, 4, displayed_is_pm);
 

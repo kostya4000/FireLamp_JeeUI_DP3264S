@@ -597,8 +597,11 @@ void LEDDisplay::show(){
   // for all overlay structs in stack call a callback function that will render it over canvas
   {
     std::lock_guard<std::mutex> lock(_stack_mtx);
+    // background (full-screen) layers first, then foreground overlays
     for (auto &s : _stack)
-      s.callback( _gfx.get() );
+      if (s.background) s.callback( _gfx.get() );
+    for (auto &s : _stack)
+      if (!s.background) s.callback( _gfx.get() );
   }
 
   _dengine->show();
@@ -620,9 +623,9 @@ void LEDDisplay::canvasProtect(bool v){
 
 void LEDDisplay::attachOverlay( overlay_cb_t f){
   //LOGV(T_Display, printf, "new ovr:%u\n", &f);
+  std::lock_guard<std::mutex> lock(_stack_mtx);
   auto cb = std::find_if(_stack.begin(), _stack.end(), [&f](const overlay_cb_t& fn){ return f.id == fn.id; } );
   if (cb == _stack.end()){
-    std::lock_guard<std::mutex> lock(_stack_mtx);
     LOGD(T_Display, printf, "add overlay: %u\n", f.id);
     _stack.push_back(f);
   } else {

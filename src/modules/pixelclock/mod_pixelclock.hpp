@@ -16,6 +16,12 @@ class PixelClockModule : public GenericModule {
     uint8_t _colon_blink{1};    // 0=always on, 1=blink, 2=always off
     uint8_t _colon_rate{10};    // tenths of Hz (10 = 1 Hz)
     bool _show_date{true};      // for styles with optional date row
+    uint8_t _date_style{0};     // 0=numeric, 1="DD month", 2="DD month YYYY"
+    uint8_t _date_lang{0};      // 0=panel language, 1=RU, 2=EN
+    bool _date_mon_full{true};  // full/short month name
+    uint16_t _date_color{0xFFFF};
+    int16_t _date_x{-1};        // -1 = per-style automatic position
+    int16_t _date_y{-1};
 
     std::mutex _mtx;
     overlay_cb_t _cb{};

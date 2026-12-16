@@ -62,7 +62,10 @@ enum class engine_t:uint8_t  {
 struct overlay_cb_t {
     uint32_t id;
     std::function <void (LedFB_GFX *buff)> callback;
-    //std::function <void (std::shared_ptr< PixelDataBuffer<COLOR_TYPE> > buff)> callback;
+    // Full-screen layers that clear the canvas (AnimatedPixelClock styles,
+    // graphical equalizer styles) render first so normal overlays (clocks,
+    // MQTT sensors, Now Playing, text scroller) stay on top of them.
+    bool background{false};
 };
 
 /**

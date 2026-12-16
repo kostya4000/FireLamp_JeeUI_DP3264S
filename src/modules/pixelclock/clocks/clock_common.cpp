@@ -7,6 +7,78 @@
 #include "clocks.h"
 #include "clock_globals.h"
 #include "../display/display.h"
+#include "EmbUI.h"
+#include "fonts.h"
+#include "canvas/Arduino_Canvas_Mono.h"
+
+#include <cstdio>
+#include <cstring>
+#include <memory>
+
+// Localized month/weekday names for RU/EN (strftime on ESP32 is English-only).
+static const char* const _ru_mon_full[12] = {
+  "января","февраля","марта","апреля","мая","июня",
+  "июля","августа","сентября","октября","ноября","декабря"};
+static const char* const _ru_mon_short[12] = {
+  "янв","фев","мар","апр","мая","июн","июл","авг","сен","окт","ноя","дек"};
+static const char* const _en_mon_full[12] = {
+  "January","February","March","April","May","June",
+  "July","August","September","October","November","December"};
+static const char* const _en_mon_short[12] = {
+  "Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"};
+static const char* const _ru_wday_full[7] = {
+  "Воскресенье","Понедельник","Вторник","Среда","Четверг","Пятница","Суббота"};
+static const char* const _en_wday_full[7] = {
+  "Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"};
+
+static bool _dateLangRu() {
+  if (settings.dateLang == 1) return true;
+  if (settings.dateLang == 2) return false;
+  const char* lng = embui.getLang();
+  return lng && strcmp(lng, "ru") == 0;
+}
+
+static const char* _monthName(int mon, bool full, bool ru) {
+  int m = (mon % 12 + 12) % 12;
+  if (ru) return full ? _ru_mon_full[m] : _ru_mon_short[m];
+  return full ? _en_mon_full[m] : _en_mon_short[m];
+}
+
+static std::unique_ptr<Arduino_Canvas_Mono> s_dateMask;
+static int s_dateMaskW = 0;
+
+// Render a UTF-8 string into a 1-bit monochrome mask using the 5x8 Cyrillic font.
+static void _renderTextMask(const char* str) {
+  if (!s_dateMask) {
+    s_dateMask = std::make_unique<Arduino_Canvas_Mono>(SCREEN_WIDTH, 8, nullptr);
+    s_dateMask->begin();
+    s_dateMask->setTextWrap(false);
+    s_dateMask->setUTF8Print(true);
+    s_dateMask->setTextColor(0xFFFF);
+  }
+  s_dateMask->fillScreen(0);
+  s_dateMask->setFont(fonts[0]);
+  s_dateMask->setCursor(0, 7);
+  s_dateMask->print(str);
+
+  s_dateMaskW = 0;
+  const uint8_t* fb = s_dateMask->getFramebuffer();
+  if (!fb) return;
+  const int bw = (SCREEN_WIDTH + 7) / 8;
+  int maxx = -1;
+  for (int y = 0; y < 8; ++y) {
+    const uint8_t* row = fb + y * bw;
+    for (int byte = 0; byte < bw; ++byte) {
+      if (!row[byte]) continue;
+      for (int bit = 0; bit < 8; ++bit)
+        if (row[byte] & (0x80 >> bit)) {
+          int x = byte * 8 + bit;
+          if (x > maxx) maxx = x;
+        }
+    }
+  }
+  s_dateMaskW = maxx + 1;
+}
 
 // Time-digit + colon color for the ACTIVE clock style. Each style keeps its own
 // digit color (COL_DIGITS_S0 + style). Custom rotation (style 9) shows each clock
@@ -180,6 +252,15 @@ uint16_t dateColor() {
 }
 
 void formatDate(char* buf, size_t len, const struct tm* t) {
+  if (!buf || !len || !t) return;
+  if (settings.dateStyle == 1 || settings.dateStyle == 2) {
+    const char* mon = _monthName(t->tm_mon, settings.dateMonFull, _dateLangRu());
+    if (settings.dateStyle == 2)
+      snprintf(buf, len, "%02d %s %04d", t->tm_mday, mon, t->tm_year + 1900);
+    else
+      snprintf(buf, len, "%02d %s", t->tm_mday, mon);
+    return;
+  }
   int d = t->tm_mday, m = t->tm_mon + 1, y = t->tm_year + 1900;
   switch (settings.dateFormat) {
     case 1:  snprintf(buf, len, "%02d/%02d/%04d", m, d, y); break;
@@ -189,14 +270,63 @@ void formatDate(char* buf, size_t len, const struct tm* t) {
   }
 }
 
+int dateResolveX(int auto_x, int w) {
+  int x = settings.dateX >= 0 ? settings.dateX : auto_x;
+  if (settings.dateX < 0 && x + w > SCREEN_WIDTH) x = SCREEN_WIDTH - w;
+  if (x < 0) x = 0;
+  return x;
+}
+
+int dateResolveY(int auto_y) {
+  int y = settings.dateY >= 0 ? settings.dateY : auto_y;
+  if (settings.dateY < 0 && y + 8 > SCREEN_HEIGHT) y = SCREEN_HEIGHT - 8;
+  if (y < 0) y = 0;
+  return y;
+}
+
+uint16_t datePixelWidth(const struct tm* t) {
+  char buf[64];
+  formatDate(buf, sizeof(buf), t);
+  _renderTextMask(buf);
+  return (uint16_t)s_dateMaskW;
+}
+
 void drawDate(int x, int y, const struct tm* t) {
-  char dateStr[12];
+  char dateStr[64];
   formatDate(dateStr, sizeof(dateStr), t);
-  pc_display.setTextSize(1);
-  pc_display.setTextColor(dateColor());
-  pc_display.setCursor(x, y);
-  pc_display.print(dateStr);
-  pc_display.setTextColor(DISPLAY_WHITE);
+  _renderTextMask(dateStr);
+  const uint8_t* fb = s_dateMask->getFramebuffer();
+  if (!fb) return;
+  int rx = dateResolveX(x, s_dateMaskW);
+  int ry = dateResolveY(y);
+  pc_display.blitMask(rx, ry, fb, SCREEN_WIDTH, 8, dateColor());
+}
+
+void drawDateOutline(int x, int y, const struct tm* t) {
+  char dateStr[64];
+  formatDate(dateStr, sizeof(dateStr), t);
+  _renderTextMask(dateStr);
+  const uint8_t* fb = s_dateMask->getFramebuffer();
+  if (!fb) return;
+  int rx = dateResolveX(x, s_dateMaskW);
+  int ry = dateResolveY(y);
+  for (int dy = -1; dy <= 1; ++dy)
+    for (int dx = -1; dx <= 1; ++dx)
+      if (dx || dy) pc_display.blitMask(rx + dx, ry + dy, fb, SCREEN_WIDTH, 8, DISPLAY_BLACK);
+  pc_display.blitMask(rx, ry, fb, SCREEN_WIDTH, 8, dateColor());
+}
+
+void drawWeekdayCentered(int y, const struct tm* t) {
+  bool ru = _dateLangRu();
+  const char* name = (ru ? _ru_wday_full : _en_wday_full)[(t->tm_wday + 7) % 7];
+  _renderTextMask(name);
+  const uint8_t* fb = s_dateMask->getFramebuffer();
+  if (!fb) return;
+  int x = (SCREEN_WIDTH - s_dateMaskW) / 2;
+  if (x < 0) x = 0;
+  if (y < 0) y = 0;
+  if (y + 8 > SCREEN_HEIGHT) y = SCREEN_HEIGHT - 8;
+  pc_display.blitMask(x, y, fb, SCREEN_WIDTH, 8, dateColor());
 }
 
 // ========== Digit Bounce Animation ==========
@@ -325,15 +455,8 @@ void displayStandardClock() {
 
   drawDate((SCREEN_WIDTH - 60) / 2, 38, &timeinfo);
 
-  // Day of week
-  const char* days[] = {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"};
-  const char* dayName = days[timeinfo.tm_wday];
-  int day_width = strlen(dayName) * 6;
-  int day_x = (SCREEN_WIDTH - day_width) / 2;
-  pc_display.setTextColor(dateColor());
-  pc_display.setCursor(day_x, 52);
-  pc_display.print(dayName);
-  pc_display.setTextColor(DISPLAY_WHITE);
+  // Day of week (localized with the date language)
+  drawWeekdayCentered(52, &timeinfo);
 
   // Draw no-WiFi icon if disconnected
   if (!wifiConnected) {

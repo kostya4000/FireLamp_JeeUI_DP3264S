@@ -535,9 +535,7 @@ void displayClockWithDoom() {
   // Date and meridiem sit in the flames rising off the digits, so both are
   // outlined rather than plated.
   if (settings.doomShowDate) {
-    char dateStr[12];
-    formatDate(dateStr, sizeof(dateStr), &timeinfo);
-    doomOutlineText((SCREEN_WIDTH - DATE_DISPLAY_WIDTH) / 2, 4, dateStr);
+    drawDateOutline((SCREEN_WIDTH - DATE_DISPLAY_WIDTH) / 2, 4, &timeinfo);
   }
   if (showMeridiem()) {
     doomOutlineText(110, 4, displayed_is_pm ? "PM" : "AM");

@@ -33,6 +33,9 @@ public:
     size_t print(const char* s);
     size_t print(char c);
 
+    // Blit a 1-bit monochrome mask (MSB first, row stride (w+7)/8) in color.
+    void blitMask(int16_t x, int16_t y, const uint8_t* mask, int16_t w, int16_t h, uint16_t color);
+
     // Compatibility stubs (not used by the ported renderers on HUB75/canvas).
     uint8_t* getBuffer() { return nullptr; }
 };

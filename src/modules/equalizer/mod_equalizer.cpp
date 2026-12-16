@@ -357,6 +357,7 @@ void EqualizerModule::start() {
     if (!_attached) {
         _cb.id = (uint32_t)(uintptr_t)this;
         _cb.callback = [this](LedFB_GFX* gfx) { _draw(gfx); };
+        _cb.background = true;   // full-screen graphical styles render below overlays
         display.attachOverlay(_cb);
         _attached = true;
     }

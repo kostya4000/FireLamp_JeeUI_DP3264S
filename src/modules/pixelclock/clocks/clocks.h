@@ -53,10 +53,18 @@ void drawMeridiemIndicator(int x, int y, bool isPM);
 
 // Date, weekday and AM/PM color, shared by every style
 uint16_t dateColor();
-// The date in settings.dateFormat, 10 characters plus the terminator
+// Pixel width of the formatted date string in the shared date font
+uint16_t datePixelWidth(const struct tm* t);
+// Effective date position (settings override or per-style automatic)
+int dateResolveX(int auto_x, int w);
+int dateResolveY(int auto_y);
+// Date at (x, y) in dateColor(), localized per date settings
 void formatDate(char* buf, size_t len, const struct tm* t);
-// Size-1 date at (x, y) in dateColor(); leaves the text color white
 void drawDate(int x, int y, const struct tm* t);
+// Same date with a 1-pixel dark outline (Doom Fire style)
+void drawDateOutline(int x, int y, const struct tm* t);
+// Centered localized weekday row (Standard clock)
+void drawWeekdayCentered(int y, const struct tm* t);
 
 // Digit bounce animation shared by multiple clocks
 void triggerDigitBounce(int digitIndex);

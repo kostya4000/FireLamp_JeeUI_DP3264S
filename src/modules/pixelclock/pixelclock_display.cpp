@@ -56,3 +56,15 @@ size_t PixelClockDisplay::print(char c) {
     char buf[2] = {c, 0};
     return print(buf);
 }
+
+void PixelClockDisplay::blitMask(int16_t x, int16_t y, const uint8_t* mask, int16_t w, int16_t h, uint16_t color) {
+    if (!_gfx || !mask) return;
+    const int bw = (w + 7) / 8;
+    for (int j = 0; j < h; ++j) {
+        const uint8_t* row = mask + j * bw;
+        for (int i = 0; i < w; ++i) {
+            if (row[i >> 3] & (0x80 >> (i & 7)))
+                gfxh::px(_gfx, x + i, y + j, color);
+        }
+    }
+}

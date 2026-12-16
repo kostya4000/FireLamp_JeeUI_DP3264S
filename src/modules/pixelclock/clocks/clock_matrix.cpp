@@ -434,11 +434,14 @@ void displayClockWithMatrixRain() {
   if (settings.matrixShowDate) {
     // The corner clock takes the right half of the top row, so the date moves
     // out of its way instead of being centred under it.
-    int dateX = settings.matrixSmallClock ? 2 : (SCREEN_WIDTH - 60) / 2;
+    int autoX = settings.matrixSmallClock ? 2 : (SCREEN_WIDTH - 60) / 2;
+    int dw = datePixelWidth(&timeinfo);
+    int dateX = dateResolveX(autoX, dw);
+    int dateY = dateResolveY(4);
     if (!settings.matrixTransparent) {
-      pc_display.fillRect(dateX - 1, 3, 62, 9, DISPLAY_BLACK);
+      pc_display.fillRect(dateX - 1, dateY - 1, dw + 2, 10, DISPLAY_BLACK);
     }
-    drawDate(dateX, 4, &timeinfo);
+    drawDate(autoX, 4, &timeinfo);
   }
   if (showMeridiem()) {
     // AM/PM normally sits in the top-right corner, which is where the small

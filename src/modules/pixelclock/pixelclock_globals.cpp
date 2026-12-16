@@ -94,6 +94,11 @@ void pixelclock_init_defaults() {
     settings.use24Hour = true;
     settings.hideAmPm = false;
     settings.dateFormat = 0;
+    settings.dateStyle = 0;
+    settings.dateLang = 0;
+    settings.dateMonFull = true;
+    settings.dateX = -1;
+    settings.dateY = -1;
     settings.colonBlinkMode = 1;
     settings.colonBlinkRate = 10;
     settings.tronBikeStyle = 0;
