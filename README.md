@@ -96,13 +96,26 @@ __[CHANGELOG](/CHANGELOG.md)__ | [![PlatformIO CI](https://github.com/vortigont/
   - графический эквалайзер по звуку в комнате: I2S INMP441/ICS-43434
     (BCLK/WS/SD, по умолчанию GPIO18/17/21) или аналоговый MAX9814/MAX4466
     через ADC1 на GPIO1/GPIO2;
-  - FFT на ESP32, 8–32 логарифмические полосы, усиление, затухание, пики,
-    позиция/размер, цвет и затенение фона;
+  - стили визуализации из проекта AnimatedPixelClock (MIT), работающие от
+    микрофона: Classic EQ (3-зонный градиент), Neon Mirror, Phosphor
+    Waterfall, Purple LED Stage, Starfield Overdrive, Oscilloscope;
+  - FFT на ESP32 (32 полосы), усиление, затухание, пики, позиция/размер
+    (для Classic EQ), цвета зон, опции осциллографа;
   - только 16-МБ сборка (`-DEQUALIZER_MIC=1`, `arduinoFFT`); в 4-МБ —
     заглушка;
   - микрофон нужно разместить рядом с колонкой: аудиопоток станции лампа не
     получает; I2S занимает `I2S_NUM_0`, со старыми HUB75 I2S-драйверами
     одновременно не работает.
+
+- **Модуль «🕹 Стили часов / PixelClock»**
+  - порт анимированных стилей из [Keralots/AnimatedPixelClock](https://github.com/Keralots/AnimatedPixelClock)
+    (MIT) как отдельный модуль-оверлей поверх эффекта;
+  - 14 стилей: Mario, Standard, Large, Space Invaders, Pong/Arkanoid,
+    Pac-Man, Snake, Tetris, Cycle All, Asteroids, Dino Runner,
+    Matrix Rain, Bomberman, TRON, Doom Fire (без weather-стиля);
+  - общие настройки: 24/12ч, скрытие AM/PM, формат даты, мигание
+    двоеточия (режим и частота), показ даты для стилей с датой;
+  - сохраняются оригинальные цвета/спрайты и анимации смены цифр.
 
 - **Восстановление после перезагрузки**
   - при первом запуске новой прошивки однократно включается режим

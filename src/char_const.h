@@ -149,6 +149,7 @@ static constexpr const char* T_set_modpreset_ = "set_modpreset_";   // prefix fo
 static constexpr const char* T_alrmclock = "alrmclock";             // LABEL Alarm Clock / Cockoo
 static constexpr const char* T_clock = "clock";
 static constexpr const char* T_tetrisclock = "tetrisclock"; // LABEL Tetris clock module
+static constexpr const char* T_pixelclock = "pixelclock";   // LABEL AnimatedPixelClock styles module
 static constexpr const char* T_mqttsensors = "mqttsensors"; // LABEL MQTT sensors overlay
 static constexpr const char* T_nowplaying = "nowplaying";   // LABEL Now Playing (HA media_player) overlay
 static constexpr const char* T_equalizer = "equalizer";     // LABEL I2S microphone equalizer overlay

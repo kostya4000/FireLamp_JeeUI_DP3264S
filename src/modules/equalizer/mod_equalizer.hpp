@@ -14,16 +14,18 @@
 #endif
 
 /**
- * @brief Graphic equalizer module for an I2S microphone (INMP441/ICS-43434).
+ * @brief Graphic equalizer / spectrum overlay for an I2S or ADC microphone.
  *
- * The module samples the microphone with the ESP-IDF I2S standard driver,
- * computes a 512-point FFT and renders logarithmic bands as an overlay.
- * The I2S/FFT part is enabled only in the 16 MB build; the 4 MB build gets a
- * harmless stub so the UI stays consistent.
+ * Microphone sampling, FFT and rendering styles are adapted from
+ * AnimatedPixelClock v2.4.2 (https://github.com/Keralots/AnimatedPixelClock,
+ * MIT License). Style 0 is the classic 32-band three-zone EQ; styles 1..6
+ * are the full-screen visualizer styles from that project, driven by the
+ * local microphone instead of the PC companion stream.
  */
 class EqualizerModule : public GenericModule {
     static constexpr int MAX_BANDS = 32;
     static constexpr int FFT_SAMPLES = 512;
+    static constexpr int WAVE_POINTS = 128;
 
     // configuration
     uint8_t _input{1};          // 0 = I2S digital mic, 1 = ADC analog mic
@@ -31,7 +33,7 @@ class EqualizerModule : public GenericModule {
     int16_t _pin_bck{18};
     int16_t _pin_ws{17};
     int16_t _pin_sd{21};
-    uint8_t _bands{16};
+    uint8_t _bands{32};
     uint8_t _gain{8};
     uint8_t _decay{6};
     bool _peak{true};
@@ -41,19 +43,34 @@ class EqualizerModule : public GenericModule {
     uint16_t _h{24};
     uint8_t _gap{1};
     uint8_t _alpha{180};
-    uint16_t _color{0x07E0};
+
+    // Visualizer style (IDs follow AnimatedPixelClock: 0,1,2,3,5,6)
+    uint8_t _style{0};
+    uint16_t _color_low{0x07E0};   // classic EQ bottom zone (green)
+    uint16_t _color_mid{0xFFE0};   // classic EQ middle zone (yellow)
+    uint16_t _color_peak{0xF800};  // classic EQ top zone + peak (red)
+    bool _scope_grid{true};
+    bool _scope_fill{false};
+    bool _scope_flat{false};
+    uint8_t _scope_trail{3};
+    uint8_t _scope_gain{100};
 
     // rendered band levels (0..1), protected by _mtx
     mutable std::mutex _mtx;
     float _level[MAX_BANDS]{};
     float _peak_level[MAX_BANDS]{};
+    uint8_t _raw[MAX_BANDS]{};
+    uint32_t _raw_serial{0};
+    uint8_t _wave[WAVE_POINTS]{};
+    uint32_t _wave_serial{0};
+    bool _wave_valid{false};
+    bool _viz_reset{true};
+    uint32_t _last_frame_ms{0};
+    uint8_t _last_style{255};
 
     // overlay
     overlay_cb_t _cb{};
     bool _attached{false};
-    std::unique_ptr<Arduino_Canvas_Mono> _bg;
-    uint16_t _bg_w{0};
-    uint16_t _bg_h{0};
 
     // microphone task
     TaskHandle_t _task{nullptr};
@@ -73,7 +90,12 @@ class EqualizerModule : public GenericModule {
     void _deinit_adc();
     void _process(const float* samples, size_t n);
     void _draw(LedFB_GFX* gfx);
-    void _ensure_bg();
+    void _draw_classic(LedFB_GFX* gfx);
+    void _draw_neon(LedFB_GFX* gfx, bool reset);
+    void _draw_waterfall(LedFB_GFX* gfx, bool reset);
+    void _draw_stage(LedFB_GFX* gfx);
+    void _draw_starfield(LedFB_GFX* gfx, uint32_t serial, float dt, bool reset);
+    void _draw_scope(LedFB_GFX* gfx, uint32_t serial, float dt, bool reset);
     static void _task_entry(void* arg);
 
 protected:

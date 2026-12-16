@@ -1,0 +1,131 @@
+#include "mod_pixelclock.hpp"
+
+#include <time.h>
+#include <ArduinoJson.h>
+#include <WiFi.h>
+
+#include "log.h"
+#include "pixelclock_render.h"
+#include "config/config.h"
+#include "clocks/clock_globals.h"
+#include "display/display.h"
+
+// Integration globals defined in pixelclock_globals.cpp
+extern Settings settings;
+extern bool wifiConnected;
+extern bool ntpSynced;
+extern uint8_t cycleActiveStyle;
+void pixelclock_init_defaults();
+
+// Time-digit + colon color accessor used by the ported renderers is defined
+// in clocks/clock_common.cpp (digitColor()).
+
+PixelClockModule::PixelClockModule() : GenericModule(T_pixelclock, true) {
+    pixelclock_init_defaults();
+}
+
+PixelClockModule::~PixelClockModule() {
+    stop();
+}
+
+void PixelClockModule::start() {
+    if (_attached) return;
+    std::lock_guard<std::mutex> lock(_mtx);
+    _cb.id = (uint32_t)(uintptr_t)this;
+    _cb.callback = [this](LedFB_GFX* gfx) { _draw(gfx); };
+    display.attachOverlay(_cb);
+    _attached = true;
+    _reset_requested = true;
+    LOGI(T_pixelclock, println, "pixel clock overlay attached");
+}
+
+void PixelClockModule::stop() {
+    if (!_attached) return;
+    {
+        std::lock_guard<std::mutex> lock(_mtx);
+        display.detachOverlay(_cb.id);
+        _attached = false;
+    }
+    LOGI(T_pixelclock, println, "pixel clock overlay detached");
+}
+
+void PixelClockModule::load_cfg(JsonVariantConst cfg) {
+    std::lock_guard<std::mutex> lock(_mtx);
+
+    int style = cfg["style"] | _style;
+    if (style < 0 || style > 17) style = 0;
+    _style = (uint8_t)style;
+
+    _use24h = cfg["use24h"] | _use24h;
+    _hide_ampm = cfg["hide_ampm"] | _hide_ampm;
+
+    int df = cfg["date_format"] | _date_format;
+    if (df < 0 || df > 3) df = 0;
+    _date_format = (uint8_t)df;
+
+    int cb = cfg["colon_blink"] | _colon_blink;
+    if (cb < 0 || cb > 2) cb = 1;
+    _colon_blink = (uint8_t)cb;
+
+    int cr = cfg["colon_rate"] | _colon_rate;
+    if (cr < 1) cr = 1;
+    if (cr > 50) cr = 50;
+    _colon_rate = (uint8_t)cr;
+
+    _show_date = cfg["show_date"] | _show_date;
+
+    settings.clockStyle = _style;
+    settings.use24Hour = _use24h;
+    settings.hideAmPm = _hide_ampm;
+    settings.dateFormat = _date_format;
+    settings.colonBlinkMode = _colon_blink;
+    settings.colonBlinkRate = _colon_rate;
+
+    // Optional date-row setting shared by styles that support it.
+    settings.snakeShowDate = _show_date;
+    settings.tetrisShowDate = _show_date;
+    settings.asteroidsShowDate = _show_date;
+    settings.dinoShowDate = _show_date;
+    settings.matrixShowDate = _show_date;
+    settings.doomShowDate = _show_date;
+
+    _reset_requested = true;
+}
+
+void PixelClockModule::generate_cfg(JsonVariant cfg) const {
+    cfg["style"] = _style;
+    cfg["use24h"] = _use24h;
+    cfg["hide_ampm"] = _hide_ampm;
+    cfg["date_format"] = _date_format;
+    cfg["colon_blink"] = _colon_blink;
+    cfg["colon_rate"] = _colon_rate;
+    cfg["show_date"] = _show_date;
+}
+
+void PixelClockModule::_draw(LedFB_GFX* gfx) {
+    if (!gfx) return;
+
+    std::unique_lock<std::mutex> lock(_mtx, std::defer_lock);
+    if (!lock.try_lock()) return;
+
+    if (_reset_requested) {
+        _reset_requested = false;
+        pixelclock_reset_state();
+    }
+
+    time_t now = time(nullptr);
+    ntpSynced = (now >= 1700000000);
+    wifiConnected = (WiFi.status() == WL_CONNECTED);
+
+    settings.clockStyle = _style;
+    settings.use24Hour = _use24h;
+    settings.hideAmPm = _hide_ampm;
+    settings.dateFormat = _date_format;
+    settings.colonBlinkMode = _colon_blink;
+    settings.colonBlinkRate = _colon_rate;
+
+    pc_display.setTarget(gfx);
+    pc_display.clearDisplay();
+    pixelclock_render(_style);
+    pc_display.setTarget(nullptr);
+}

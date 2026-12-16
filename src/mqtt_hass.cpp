@@ -77,6 +77,7 @@ static const ModInfo _mods[] = {
     {T_sensors,     "Sensors",      "mdi:thermometer"},
     {T_nowplaying,  "Now Playing",  "mdi:music"},
     {T_equalizer,   "Equalizer",    "mdi:equalizer"},
+    {T_pixelclock,  "Pixel Clock",  "mdi:clock-digital"},
 };
 static int _last_mod[sizeof(_mods)/sizeof(_mods[0])];
 

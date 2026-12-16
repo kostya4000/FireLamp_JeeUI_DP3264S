@@ -1,0 +1,36 @@
+#pragma once
+
+#include <mutex>
+
+#include "modules/mod_manager.hpp"
+#include "display.hpp"
+
+// Модуль «Стили часов AnimatedPixelClock» — порт анимированных стилей
+// (Mario, Space Invaders, Pong, Pac-Man, Snake, Tetris, Asteroids, Dino,
+// Matrix Rain, Bomberman, TRON, Doom Fire и др.) как оверлея поверх эффекта.
+class PixelClockModule : public GenericModule {
+    uint8_t _style{0};
+    bool _use24h{true};
+    bool _hide_ampm{false};
+    uint8_t _date_format{0};    // 0=DD/MM/YYYY, 1=MM/DD/YYYY, 2=YYYY-MM-DD, 3=DD.MM.YYYY
+    uint8_t _colon_blink{1};    // 0=always on, 1=blink, 2=always off
+    uint8_t _colon_rate{10};    // tenths of Hz (10 = 1 Hz)
+    bool _show_date{true};      // for styles with optional date row
+
+    std::mutex _mtx;
+    overlay_cb_t _cb{};
+    bool _attached{false};
+    bool _reset_requested{false};
+
+    void _draw(LedFB_GFX* gfx);
+
+protected:
+    void generate_cfg(JsonVariant cfg) const override;
+    void load_cfg(JsonVariantConst cfg) override;
+
+public:
+    PixelClockModule();
+    ~PixelClockModule() override;
+    void start() override;
+    void stop() override;
+};
