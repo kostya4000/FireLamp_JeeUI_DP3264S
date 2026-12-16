@@ -18,6 +18,7 @@
 
 #include "fonts.h"
 #include "log.h"
+#include "gfx_helpers.hpp"
 
 extern ModuleManager zookeeper;
 
@@ -704,7 +705,7 @@ void NowPlayingModule::_draw(LedFB_GFX* gfx) {
     if (_cover_ready && _cover_buf)
         gfx->Arduino_GFX::draw16bitRGBBitmap(0, COVER_Y, _cover_buf.get(), COVER_SIZE, COVER_SIZE);
     else
-        gfx->fillRect(0, COVER_Y, COVER_SIZE, COVER_SIZE, 0x0000);
+        gfxh::fillRect(gfx, 0, COVER_Y, COVER_SIZE, COVER_SIZE, 0x0000);
 
     _mask->fillScreen(0);
 

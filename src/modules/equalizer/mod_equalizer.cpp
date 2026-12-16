@@ -10,6 +10,7 @@
 #include <freertos/task.h>
 
 #include "log.h"
+#include "gfx_helpers.hpp"
 
 // Graphic visualizer styles adapted from AnimatedPixelClock v2.4.2
 // (https://github.com/Keralots/AnimatedPixelClock, MIT License), driven by
@@ -397,7 +398,7 @@ void EqualizerModule::stop() {
 // ----------------- Classic 32-band EQ (upstream style 0) -----------------
 void EqualizerModule::_draw_classic(LedFB_GFX* gfx) {
     const int x0 = _x, y0 = _y, w = _w, h = _h;
-    gfx->fillRect(x0, y0, w, h, 0);
+    gfxh::fillRect(gfx, x0, y0, w, h, 0);
 
     const int gap = _gap;
     int bw = (w - (MAX_BANDS - 1) * gap) / MAX_BANDS;
@@ -417,20 +418,20 @@ void EqualizerModule::_draw_classic(LedFB_GFX* gfx) {
         if (bh > 0) {
             int hLow = std::min(bh, lowZone);
             if (hLow > 0)
-                gfx->fillRect(x, y0 + h - hLow, draw_w, hLow, _color_low);
+                gfxh::fillRect(gfx, x, y0 + h - hLow, draw_w, hLow, _color_low);
             if (bh > lowZone) {
                 int hMid = std::min(bh, midZone) - lowZone;
                 if (hMid > 0)
-                    gfx->fillRect(x, y0 + h - lowZone - hMid, draw_w, hMid, _color_mid);
+                    gfxh::fillRect(gfx, x, y0 + h - lowZone - hMid, draw_w, hMid, _color_mid);
             }
             if (bh > midZone) {
-                gfx->fillRect(x, y0 + h - bh, draw_w, bh - midZone, _color_peak);
+                gfxh::fillRect(gfx, x, y0 + h - bh, draw_w, bh - midZone, _color_peak);
             }
         }
         if (_peak) {
             int py = y0 + h - 1 - (int)(_peak_level[i] * h);
             if (_peak_level[i] > 0.01f && py >= y0 && py < y0 + h)
-                gfx->fillRect(x, py, draw_w, 1, _color_peak);
+                gfxh::fillRect(gfx, x, py, draw_w, 1, _color_peak);
         }
     }
 }
@@ -454,16 +455,16 @@ void EqualizerModule::_draw_neon(LedFB_GFX* gfx, bool /*reset*/) {
             int mix = y * 255 / std::max(1, (int)(24.0f * sy));
             uint16_t upper = rgb565i(40 + mix * 215 / 255, 235 - mix * 185 / 255, 255);
             uint16_t lower = rgb565i(100 + mix * 100 / 255, 20 + mix * 30 / 255, 160);
-            gfx->fillRect(x, horizon - y, bw, 1, upper);
+            gfxh::fillRect(gfx, x, horizon - y, bw, 1, upper);
             int ly = horizon + y;
             if (ly < H)
-                gfx->fillRect(x, ly, bw, 1, lower);
+                gfxh::fillRect(gfx, x, ly, bw, 1, lower);
         }
         if (peak > 1) {
             if (horizon - peak >= 0)
-                gfx->fillRect(x, horizon - peak, bw, 1, rgb565i(210, 255, 255));
+                gfxh::fillRect(gfx, x, horizon - peak, bw, 1, rgb565i(210, 255, 255));
             if (horizon + peak < H)
-                gfx->fillRect(x, horizon + peak, bw, 1, rgb565i(255, 100, 210));
+                gfxh::fillRect(gfx, x, horizon + peak, bw, 1, rgb565i(255, 100, 210));
         }
     }
 }
@@ -513,7 +514,7 @@ void EqualizerModule::_draw_waterfall(LedFB_GFX* gfx, bool reset) {
             uint16_t color = rgb565i(r * fade / 255, g * fade / 255, b * fade / 255);
             int x = i * step;
             if (x < W)
-                gfx->fillRect(x, y, std::min(bw, W - x), rh, color);
+                gfxh::fillRect(gfx, x, y, std::min(bw, W - x), rh, color);
         }
     }
 }
@@ -553,12 +554,12 @@ void EqualizerModule::_draw_stage(LedFB_GFX* gfx) {
             int y = row * ch + 1;
             if (cw >= 4 && ch >= 4) {
                 uint16_t halo = rgb565i(r / 4, g / 4, b / 4);
-                if (x - 1 >= 0 && x + 2 < W) gfx->fillRect(x - 1, y, 4, 1, halo);
-                if (y - 1 >= 0 && y + 2 < H) gfx->fillRect(x, y - 1, 1, 4, halo);
+                if (x - 1 >= 0 && x + 2 < W) gfxh::fillRect(gfx, x - 1, y, 4, 1, halo);
+                if (y - 1 >= 0 && y + 2 < H) gfxh::fillRect(gfx, x, y - 1, 1, 4, halo);
                 if (x + 1 < W && y + 1 < H)
-                    gfx->fillRect(x, y, 2, 2, rgb565i(r, g, b));
+                    gfxh::fillRect(gfx, x, y, 2, 2, rgb565i(r, g, b));
             } else if (x < W && y < H) {
-                gfx->fillRect(x, y, 1, 1, rgb565i(r, g, b));
+                gfxh::fillRect(gfx, x, y, 1, 1, rgb565i(r, g, b));
             }
         }
     }
@@ -655,17 +656,17 @@ void EqualizerModule::_draw_starfield(LedFB_GFX* gfx, uint32_t serial, float dt,
         float tx = px - dx * fraction, ty = py - dy * fraction;
         int x = (int)px, y = (int)py;
         int mx = (int)((tx + px) * 0.5f), my = (int)((ty + py) * 0.5f);
-        gfx->drawLine((int)tx, (int)ty, mx, my, rgb565i(r / 4, g / 4, b / 4));
-        gfx->drawLine(mx, my, x, y, rgb565i(r / 2, g / 2, b / 2));
+        gfxh::line(gfx, (int)tx, (int)ty, mx, my, rgb565i(r / 4, g / 4, b / 4));
+        gfxh::line(gfx, mx, my, x, y, rgb565i(r / 2, g / 2, b / 2));
         float white = 0.5f + boost * 0.4f;
-        gfx->drawPixel(x, y, rgb565i(r + (int)((255 - r) * white),
+        gfxh::px(gfx, x, y, rgb565i(r + (int)((255 - r) * white),
                                      g + (int)((255 - g) * white),
                                      b + (int)((255 - b) * white)));
         if (depth > 0.60f && level > 0.70f) {
-            gfx->drawPixel(x - 1, y, rgb565i(r / 3, g / 3, b / 3));
-            gfx->drawPixel(x + 1, y, rgb565i(r / 3, g / 3, b / 3));
-            gfx->drawPixel(x, y - 1, rgb565i(r / 3, g / 3, b / 3));
-            gfx->drawPixel(x, y + 1, rgb565i(r / 3, g / 3, b / 3));
+            gfxh::px(gfx, x - 1, y, rgb565i(r / 3, g / 3, b / 3));
+            gfxh::px(gfx, x + 1, y, rgb565i(r / 3, g / 3, b / 3));
+            gfxh::px(gfx, x, y - 1, rgb565i(r / 3, g / 3, b / 3));
+            gfxh::px(gfx, x, y + 1, rgb565i(r / 3, g / 3, b / 3));
         }
     }
 }
@@ -724,16 +725,16 @@ void EqualizerModule::_draw_scope(LedFB_GFX* gfx, uint32_t serial, float dt, boo
         uint16_t grid = rgb565i(gridR / 5, gridG / 5, gridB / 5);
         uint16_t axis = rgb565i(gridR / 3, gridG / 3, gridB / 3);
         for (int x = 16; x < W; x += 16)
-            for (int y = top; y <= bottom; y += 2) gfx->drawPixel(x, y, grid);
+            for (int y = top; y <= bottom; y += 2) gfxh::px(gfx, x, y, grid);
         for (int step = -2; step <= 2; ++step) {
             if (step == 0) continue;
             int y = centre + (int)lroundf(step * halfHeight / 2.5f);
-            for (int x = 0; x < W; x += 2) gfx->drawPixel(x, y, grid);
+            for (int x = 0; x < W; x += 2) gfxh::px(gfx, x, y, grid);
         }
-        for (int x = 0; x < W; ++x) gfx->drawPixel(x, centre, axis);
+        for (int x = 0; x < W; ++x) gfxh::px(gfx, x, centre, axis);
         for (int x = 4; x < W; x += 4) {
-            gfx->drawPixel(x, centre - 1, axis);
-            gfx->drawPixel(x, centre + 1, axis);
+            gfxh::px(gfx, x, centre - 1, axis);
+            gfxh::px(gfx, x, centre + 1, axis);
         }
     }
 
@@ -770,11 +771,11 @@ void EqualizerModule::_draw_scope(LedFB_GFX* gfx, uint32_t serial, float dt, boo
                                         (int)((trB + (pkB - trB) * hot) * light * 0.45f));
                 if (y != centre) {
                     int y0 = std::min(y, centre), y1 = std::max(y, centre);
-                    gfx->fillRect(x, y0, std::max(1, xNext - x), y1 - y0 + 1, body);
+                    gfxh::fillRect(gfx, x, y0, std::max(1, xNext - x), y1 - y0 + 1, body);
                 }
             }
-            if (i > 0) gfx->drawLine(prevX, prevY, x, y, color);
-            else gfx->drawPixel(x, y, color);
+            if (i > 0) gfxh::line(gfx, prevX, prevY, x, y, color);
+            else gfxh::px(gfx, x, y, color);
             prevX = x; prevY = y;
         }
     };
