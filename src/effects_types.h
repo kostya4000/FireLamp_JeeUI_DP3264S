@@ -115,7 +115,8 @@ tixyland,                                 // Тикси Ленд
 twinkles,                                 // Мерцание
 watercolors,                              // Акварель
 waves,                                    // Волны
-whirls                                    // Вихри
+whirls,                                   // Вихри
+tetris                                    // Часы Тетрис (без даты)
 };
 
 
@@ -170,11 +171,12 @@ static constexpr const char* T_twinkles = "twinkles";
 static constexpr const char* T_watercolors = "watercolors";
 static constexpr const char* T_waves = "waves";
 static constexpr const char* T_whirls = "whirls";
+static constexpr const char* T_tetris = "tetris";
 static constexpr const char* T_whitelight = "whitelight";
 
 
 // firmware defined static index names for each of available effects
-static constexpr std::array<effect_t, 15> fw_effects_index = {
+static constexpr std::array<effect_t, 16> fw_effects_index = {
   effect_t::empty,
   effect_t::bouncingballs,
   effect_t::fireveil,
@@ -189,14 +191,15 @@ static constexpr std::array<effect_t, 15> fw_effects_index = {
   effect_t::smokeballs,
   effect_t::whirls,
   effect_t::noise3d,
-  effect_t::flock
+  effect_t::flock,
+  effect_t::tetris
 };
 
 /**
  * @brief firmware defined index label for each of available effects
  * @warning the order of elements in this array MUST match the order in effect_t enum!
  */
-static constexpr std::array<const char*, 50> fw_effects_nameindex = {
+static constexpr std::array<const char*, 51> fw_effects_nameindex = {
 T_empty,
 T_whitelight,
 T_colors,
@@ -246,7 +249,8 @@ T_tixyland,
 T_twinkles,
 T_watercolors,
 T_waves,
-T_whirls
+T_whirls,
+T_tetris
 };
 
 

@@ -41,6 +41,7 @@ JeeUI2 lib used under MIT License Copyright (c) 2019 Marsel Akhkamov
 #include "color_palette.h"
 #include "effectworker.h"
 #include "effectmath.h"
+#include "tetrisclock_draw.hpp"
 //#include <TetrisMatrixDraw.h>
 
 #define NUMPALETTES 10
@@ -53,6 +54,17 @@ private:
 public:
     EffectNone(LedFB<CRGB> *framebuffer) : EffectCalc(framebuffer){ fb->clear(); }
     bool run() override { fb->clear(); return true; };
+};
+
+//-------------- Часы «Тетрис» (отдельный эффект, без даты)
+class EffectTetrisClock : public EffectCalc {
+private:
+    TetrisClock::State _state{};
+    void load() override;
+    void setControl(size_t idx, int32_t value) override;
+public:
+    EffectTetrisClock(LedFB<CRGB> *framebuffer) : EffectCalc(framebuffer){ speed = 5; scale = 0; }
+    bool run() override;
 };
 
 /*

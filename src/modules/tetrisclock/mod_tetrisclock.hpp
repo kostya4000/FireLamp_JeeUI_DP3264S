@@ -1,17 +1,14 @@
 #pragma once
 #include "modules/mod_manager.hpp"
 #include "display.hpp"
+#include "tetrisclock_draw.hpp"
 #include <memory>
 #include "canvas/Arduino_Canvas_Mono.h"
 
 // Часы "Тетрис": время собирается из падающих фигурок.
 // Модуль рисует поверх эффекта через overlay-callback на каждом кадре.
 class TetrisClockModule : public GenericModule {
-    uint8_t _digits[4]{};
-    uint8_t _block[4]{};
-    uint8_t _fall[4]{};
-    uint8_t _last_min{255};
-    uint32_t _next_step{0};
+    TetrisClock::State _state{};
     int16_t _x{0}, _y{0};
     uint8_t _scale{0};      // 0 = авто
     uint8_t _speed{5};      // 1..10

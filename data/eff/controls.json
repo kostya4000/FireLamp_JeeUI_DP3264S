@@ -137,5 +137,11 @@
       {"label":"energy", "smin":15, "smax":1000},
       {"label":"fade", "smin":10, "smax":150}
     ]
+  },
+  "tetris":{
+    "ctrls":[
+      {"label":"speed", "value":5, "min":1, "max":10},
+      {"label":"scale", "value":0, "min":0, "max":8}
+    ]
   }
 }

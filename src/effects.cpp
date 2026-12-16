@@ -5176,3 +5176,33 @@ bool EffectMira::run(){
 }
 
 #endif //#if !defined (OBSOLETE_CODE)
+
+// ----------------- Эффект "Часы Тетрис" (без даты)
+// Время собирается из падающих фигурок; используется общий рендерер с модулем TetrisClock.
+void EffectTetrisClock::load(){
+  fb->clear();
+}
+
+void EffectTetrisClock::setControl(size_t idx, int32_t value){
+  switch (idx){
+    case 0:
+      speed = constrain(value, 1, 10);
+      break;
+    case 1:
+      scale = constrain(value, 0, 8);
+      break;
+    default:
+      EffectCalc::setControl(idx, value);
+  }
+}
+
+bool EffectTetrisClock::run(){
+  time_t now = time(nullptr);
+  struct tm t;
+  localtime_r(&now, &t);
+
+  TetrisClock::update(_state, t, millis(), (uint8_t)constrain(speed, 1, 10));
+  fb->clear();
+  TetrisClock::draw_fb(fb, _state, t, 0, 0, (uint8_t)constrain(scale, 0, 8));
+  return true;
+}

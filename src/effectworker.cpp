@@ -542,6 +542,10 @@ void EffectWorker::_spawn(effect_t eid, bool rnd_ctrls){
     worker = std::make_unique<EffectFlock>(canvas);
     break;
 
+    case effect_t::tetris :
+    worker = std::make_unique<EffectTetrisClock>(canvas);
+    break;
+
 
 /*
   case EFF_ENUM::EFF_SPIRO :
