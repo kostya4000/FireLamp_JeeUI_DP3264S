@@ -164,18 +164,19 @@ static bool tetGameOn() { return settings.tetrisIdleTumble || settings.tetrisSma
 static int tetWellRows() { return tetSmall() ? TET_WELL_ROWS_MAX : TET_WELL_ROWS_NORMAL; }
 static int tetWellTop() { return tetSmall() ? TET_WELL_TOP_SMALL : TET_WELL_TOP_NORMAL; }
 
+// Default date placement for the PixelClock Tetris style: top row, above the
+// digits; the global date_x/date_y settings can still override it.
 static int tetDateY() {
-  return settings.tetrisDatePosition == 1 ? TET_DATE_Y_BOTTOM : TET_DATE_Y_TOP;
+  return TET_DATE_Y_TOP;
 }
 
-// The date row is independent of the idle block game: when the clock shows a
-// date, the game well is paused/hidden so the digits and date stay readable.
+// Date row is independent of the idle block game: both are shown at once.
 static bool tetDateShown() {
   return settings.tetrisShowDate;
 }
 
+// Digits stay centred above the 5-row game well (well top = 44).
 static int tetTimeY() {
-  if (tetDateShown() && settings.tetrisDatePosition == 0) return TET_TIME_Y_LOW;
   return TET_TIME_Y_CENTER;
 }
 
@@ -489,9 +490,7 @@ static void tetStartDigitAnim(int seqPos) {
     // from the bottom (lower rows are released first).
     dot_n = 0;
     dot_frame = 0;
-    int startY = (tetDateShown() && settings.tetrisDatePosition == 0)
-                     ? (TET_DATE_Y_TOP + 10) // just below a top date row
-                     : 0;                     // top of screen otherwise
+    int startY = 0;                     // top of screen; date/weekday render on top
     // Collect the lit pixels, bottom row first, left to right.
     for (int row = TET_GRID_H - 1; row >= 0; row--) {
       uint8_t bits = blockDigitPatterns[tet_active_val][row];
@@ -767,14 +766,6 @@ void displayClockWithTetris() {
     return;
   }
 
-  // Date (optional; top or bottom). The idle game is hidden while a date is
-  // shown, and returns when the date is turned off.
-  if (tetDateShown()) {
-    drawDate((SCREEN_WIDTH - 60) / 2, tetDateY(), &timeinfo);
-  }
-  drawWeekday(settings.tetrisDatePosition == 1 ? 4 : 56, &timeinfo);
-  drawMeridiemIndicator(110, 4, displayed_is_pm);
-
   // Digits
   int bs = tetBlockSize();
   for (int i = 0; i < 5; i++) {
@@ -801,8 +792,15 @@ void displayClockWithTetris() {
     if (tet_frags[i].active) pc_display.fillRect((int)tet_frags[i].x, (int)tet_frags[i].y, 2, 2, digitColor());
   }
 
-  // Idle Tetris game (bottom well) only when the date row is off
-  if (settings.tetrisIdleTumble && !tetDateShown()) tetGameDraw();
+  // Idle Tetris game (bottom well: falling pieces and line clearing)
+  if (settings.tetrisIdleTumble) tetGameDraw();
+
+  // Date and weekday overlay: top strip above digits/well
+  if (tetDateShown()) {
+    drawDate((SCREEN_WIDTH - 60) / 2, tetDateY(), &timeinfo);
+  }
+  drawWeekday(tetDateShown() ? 13 : 4, &timeinfo);
+  drawMeridiemIndicator(110, 4, displayed_is_pm);
 
   if (!wifiConnected) drawNoWiFiIcon(0, 0);
 }
