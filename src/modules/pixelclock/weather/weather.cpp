@@ -27,7 +27,7 @@
 #define WEATHER_FETCH_INTERVAL_MS (10UL * 60UL * 1000UL)
 #define WEATHER_RETRY_INTERVAL_MS (60UL * 1000UL)
 #define WEATHER_IDLE_POLL_MS 5000UL
-#define WEATHER_TASK_STACK 8192
+#define WEATHER_TASK_STACK 12288
 #define WEATHER_MAX_FC 48
 
 static WeatherData published = {};
@@ -49,14 +49,29 @@ static void loadApiConfig() {
   _apiKey = "";
   _cityId = 0;
 
+  // OpenWeather credentials live in the weather service module profile file:
+  // /weather.json -> profiles[last_profile].cfg.{apikey,cityid}
   JsonDocument doc;
-  DeserializationError err = embuifs::deserializeFile(doc, T_mod_mgr_cfg);
+  DeserializationError err = embuifs::deserializeFile(doc, "/weather.json");
   if (!err) {
-    JsonObject w = doc[T_weather];
-    if (!w.isNull()) {
-      const char* key = w[T_apikey] | "";
-      if (key) _apiKey = key;
-      _cityId = w[T_cityid] | 0u;
+    auto takeCfg = [](JsonVariantConst c) -> bool {
+      if (c.isNull()) return false;
+      const char* key = c[T_apikey] | "";
+      uint32_t cid = c[T_cityid] | 0u;
+      if (!key || !*key || !cid) return false;
+      _apiKey = key;
+      _cityId = cid;
+      return true;
+    };
+    JsonArray profiles = doc[T_profiles].as<JsonArray>();
+    int idx = doc[T_last_profile] | 0;
+    bool ok = false;
+    if (profiles && idx >= 0 && idx < (int)profiles.size())
+      ok = takeCfg(profiles[idx][T_cfg]);
+    if (!ok) {
+      for (JsonVariant p : profiles) {
+        if (takeCfg(p[T_cfg])) { ok = true; break; }
+      }
     }
   }
   _apiOk = _apiKey.length() > 0 && _cityId > 0;
@@ -64,7 +79,6 @@ static void loadApiConfig() {
 }
 
 bool weatherConfigured() {
-  if (!_cfgLoaded) loadApiConfig();
   return settings.weatherEnabled && _apiOk;
 }
 
@@ -161,7 +175,6 @@ static void fmtLocalTime(time_t t, char out[6]) {
 }
 
 static bool fetchWeather() {
-  if (!_cfgLoaded) loadApiConfig();
   if (!_apiOk) return false;
 
   String key = _apiKey;
@@ -230,9 +243,9 @@ static bool fetchWeather() {
     struct tm nowTm;
     localtime_r(&nowT, &nowTm);
 
-    time_t ft[WEATHER_MAX_FC];
-    float ftemp[WEATHER_MAX_FC], ftmin[WEATHER_MAX_FC], ftmax[WEATHER_MAX_FC];
-    int fcode[WEATHER_MAX_FC], fpop[WEATHER_MAX_FC];
+    static time_t ft[WEATHER_MAX_FC];
+    static float ftemp[WEATHER_MAX_FC], ftmin[WEATHER_MAX_FC], ftmax[WEATHER_MAX_FC];
+    static int fcode[WEATHER_MAX_FC], fpop[WEATHER_MAX_FC];
     int nf = 0;
 
     JsonArray list = fc["list"].as<JsonArray>();
