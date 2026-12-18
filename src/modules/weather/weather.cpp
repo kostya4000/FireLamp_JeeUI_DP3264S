@@ -39,6 +39,7 @@
 #include "weather.hpp"
 #include "components.hpp"
 #include "modules/mod_textq.hpp"
+#include "modules/pixelclock/weather/weather.h"
 #include "HTTPClient.h"
 #include <MD5Builder.h>
 #include "EmbUI.h"
@@ -208,6 +209,7 @@ void ModWeatherSource::load_cfg(JsonVariantConst cfg){
   _show_sunrise = cfg[T_sunrise];
 
   // weather update
+  weatherSettingsChanged();
   enableIfNot();
   forceNextIteration();
 }

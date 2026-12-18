@@ -116,9 +116,12 @@ __[CHANGELOG](/CHANGELOG.md)__ | [![PlatformIO CI](https://github.com/vortigont/
   - порт анимированных стилей из [Keralots/AnimatedPixelClock](https://github.com/Keralots/AnimatedPixelClock)
     (автор оригинальных модулей — **Keralots**, MIT) как отдельный
     модуль-оверлей поверх эффекта;
-  - 14 стилей: Mario, Standard, Large, Space Invaders, Pong/Arkanoid,
+  - 15 стилей: Mario, Standard, Large, Space Invaders, Pong/Arkanoid,
     Pac-Man, Snake, Tetris, Cycle All, Asteroids, Dino Runner,
-    Matrix Rain, Bomberman, TRON, Doom Fire (без weather-стиля);
+    Matrix Rain, Weather (OpenWeatherMap), Bomberman, TRON, Doom Fire;
+  - стиль Weather (14) берёт API-ключ и city id из модуля «Сервис погоды»
+    (OpenWeather), поддерживает раскладки прогноза (3 дня, 12 часов, завтра)
+    и °C/°F;
   - общие настройки: 24/12ч, скрытие AM/PM, вид и формат даты (цифрами или
     текстом с месяцем), язык даты RU/EN/авто, месяц полный/сокращённый,
     цвет и позиция X/Y даты, день недели текстом (выкл/кратко/полностью)
@@ -133,6 +136,8 @@ __[CHANGELOG](/CHANGELOG.md)__ | [![PlatformIO CI](https://github.com/vortigont/
   - при появлении Now Playing модуль выключается и возвращается после паузы,
     если был включён до этого;
   - сохраняются оригинальные цвета/спрайты и анимации смены цифр.
+  - Погода (стиль 14) от [Keralots/AnimatedPixelClock](https://github.com/Keralots/AnimatedPixelClock),
+    данные — с openweathermap.org (ключ/город из «Сервиса погоды»).
 
 - **Восстановление после перезагрузки**
   - при первом запуске новой прошивки однократно включается режим

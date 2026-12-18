@@ -135,10 +135,10 @@ struct Settings {
   bool notifyEnabled;           // Master toggle for the /api/notify endpoint
   uint8_t notifyPosition;       // Default banner position: 0=Bottom, 1=Top
 
-  // Weather clock (style 14, Open-Meteo)
+  // Weather clock (style 14, OpenWeatherMap via "weather service" module)
   bool weatherEnabled;          // Master toggle for the fetch task
-  float weatherLat;             // Location latitude (0,0 = unset)
-  float weatherLon;             // Location longitude
+  float weatherLat;             // legacy (location now comes from weather module city id)
+  float weatherLon;             // legacy
   bool weatherUseFahrenheit;    // false = Celsius
   uint8_t weatherLayout;        // 0 = classic; forecast on the right: 1 = day rows,
                                 // 2 = day columns, 3 = next 12 hours, 4 = tomorrow

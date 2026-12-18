@@ -194,7 +194,17 @@
 - Доступные стили: `0` Mario, `1` Standard, `2` Large, `3` Space Invaders,
   `5` Pong / Arkanoid, `6` Pac-Man, `7` Snake, `8` Tetris, `9` Cycle All
   Styles, `10` Asteroids, `11` Dino Runner, `12` Matrix Rain,
-  `15` Bomberman, `16` TRON, `17` Doom Fire (weather-стиль `14` не включён).
+  `14` Weather (OpenWeatherMap), `15` Bomberman, `16` TRON, `17` Doom Fire.
+- **Погода (`14` Weather, OpenWeatherMap)**: анимированный значок текущей
+  погоды, температура, мин/макс, влажность, восход/закат и раскладки прогноза
+  (3 дня строками/колонками, 12 часов, завтра) из оригинального
+  AnimatedPixelClock. Данные берутся с `openweathermap.org`; **API-ключ и
+  `cityid` читаются из конфигурации модуля «Сервис погоды» (OpenWeather)**
+  (`/modules.json` → `weather`), дублировать ключ в PixelClock не нужно.
+  Настройки в разделе «Погода (OpenWeatherMap)»: обновление вкл/выкл,
+  градусы Фаренгейта, раскладка `weather_layout` (0–4). Weather-стиль также
+  включён в Cycle All Styles (пропускается, если погода не настроена).
+  Загрузка идёт в отдельной задаче на core 0, не блокируя анимацию.
 - Общие настройки: 24-часовой формат, скрытие AM/PM, формат даты
   (DD/MM/YYYY, MM/DD/YYYY, YYYY-MM-DD, DD.MM.YYYY), режим и частота мигания
   двоеточия, показ даты (для стилей, где она предусмотрена).

@@ -161,4 +161,7 @@ void resetTronAnimation();
 void displayClockWithDoom();
 void resetDoomAnimation();
 
+// ========== Weather Clock (OpenWeatherMap) ==========
+void displayClockWithWeather();
+
 #endif // CLOCKS_H

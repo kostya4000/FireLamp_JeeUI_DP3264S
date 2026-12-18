@@ -112,6 +112,12 @@ void pixelclock_init_defaults() {
     settings.colonBlinkRate = 10;
     settings.tronBikeStyle = 0;
 
+    settings.weatherEnabled = true;
+    settings.weatherLat = 0;
+    settings.weatherLon = 0;
+    settings.weatherUseFahrenheit = false;
+    settings.weatherLayout = 0;
+
     settings.marioBounceHeight = 35;
     settings.marioBounceSpeed = 6;
     settings.marioSmoothAnimation = false;
