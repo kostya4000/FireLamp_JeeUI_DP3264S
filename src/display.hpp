@@ -62,10 +62,9 @@ enum class engine_t:uint8_t  {
 struct overlay_cb_t {
     uint32_t id;
     std::function <void (LedFB_GFX *buff)> callback;
-    // Full-screen layers that clear the canvas (AnimatedPixelClock styles,
-    // graphical equalizer styles) render first so normal overlays (clocks,
-    // MQTT sensors, Now Playing, text scroller) stay on top of them.
-    bool background{false};
+    // Draw order: lower layers render first (bottom), higher on top.
+    // Equalizer = -2, PixelClock styles = -1, foreground overlays = 0.
+    int8_t layer{0};
 };
 
 /**
@@ -213,6 +212,12 @@ public:
      * @param f 
      */
     void attachOverlay(overlay_cb_t f);
+
+    /**
+     * @brief check if an overlay with lower layer exists in the stack.
+     * Intended to be called from an overlay callback (show() holds the lock).
+     */
+    bool hasOverlayBelow(int8_t layer) const;
 
     /**
      * @brief dettach overlay callback struct to stack

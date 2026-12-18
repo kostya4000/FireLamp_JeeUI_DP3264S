@@ -597,11 +597,9 @@ void LEDDisplay::show(){
   // for all overlay structs in stack call a callback function that will render it over canvas
   {
     std::lock_guard<std::mutex> lock(_stack_mtx);
-    // background (full-screen) layers first, then foreground overlays
+    // stack is kept sorted by layer (ascending) in attachOverlay()
     for (auto &s : _stack)
-      if (s.background) s.callback( _gfx.get() );
-    for (auto &s : _stack)
-      if (!s.background) s.callback( _gfx.get() );
+      s.callback( _gfx.get() );
   }
 
   _dengine->show();
@@ -626,11 +624,21 @@ void LEDDisplay::attachOverlay( overlay_cb_t f){
   std::lock_guard<std::mutex> lock(_stack_mtx);
   auto cb = std::find_if(_stack.begin(), _stack.end(), [&f](const overlay_cb_t& fn){ return f.id == fn.id; } );
   if (cb == _stack.end()){
-    LOGD(T_Display, printf, "add overlay: %u\n", f.id);
-    _stack.push_back(f);
+    LOGD(T_Display, printf, "add overlay: %u (layer %d)\n", f.id, (int)f.layer);
+    // keep list sorted by layer ascending; same-layer overlays keep insertion order
+    auto pos = std::find_if(_stack.begin(), _stack.end(), [&f](const overlay_cb_t& fn){ return fn.layer > f.layer; } );
+    _stack.insert(pos, f);
   } else {
     LOGV(T_Display, println, "overlay cb already exist");
   }
+}
+
+// Call only from an overlay callback (show() holds the stack lock) or while
+// no concurrent render is running.
+bool LEDDisplay::hasOverlayBelow(int8_t layer) const {
+  for (const auto& s : _stack)
+    if (s.layer < layer) return true;
+  return false;
 }
 
 void LEDDisplay::detachOverlay( uint32_t id){

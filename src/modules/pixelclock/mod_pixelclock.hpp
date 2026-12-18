@@ -1,5 +1,6 @@
 #pragma once
 
+#include <memory>
 #include <mutex>
 
 #include "modules/mod_manager.hpp"
@@ -35,6 +36,10 @@ class PixelClockModule : public GenericModule {
     overlay_cb_t _cb{};
     bool _attached{false};
     bool _reset_requested{false};
+    // Offscreen layer used when another overlay (equalizer) renders below the
+    // clock; black pixels of the rendered clock are treated as transparent.
+    std::shared_ptr<LedFB<uint16_t>> _off_fb;
+    std::shared_ptr<LedFB_GFX> _off_gfx;
 
     void _draw(LedFB_GFX* gfx);
 

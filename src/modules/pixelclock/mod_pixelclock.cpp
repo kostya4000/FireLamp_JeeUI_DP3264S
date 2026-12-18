@@ -33,7 +33,7 @@ void PixelClockModule::start() {
     std::lock_guard<std::mutex> lock(_mtx);
     _cb.id = (uint32_t)(uintptr_t)this;
     _cb.callback = [this](LedFB_GFX* gfx) { _draw(gfx); };
-    _cb.background = true;   // full-screen style: render below other overlays
+    _cb.layer = -1;   // full-screen style: render above equalizer, below foreground overlays
     display.attachOverlay(_cb);
     _attached = true;
     _reset_requested = true;
@@ -196,12 +196,37 @@ void PixelClockModule::_draw(LedFB_GFX* gfx) {
     settings.colonBlinkMode = _colon_blink;
     settings.colonBlinkRate = _colon_rate;
 
+    // If a lower overlay layer exists (equalizer), render into an offscreen
+    // RGB565 frame first and composite only non-black clock pixels over it, so
+    // the equalizer stays visible behind the clock instead of being erased.
+    const bool transparent = display.hasOverlayBelow(_cb.layer);
+    LedFB_GFX* target = gfx;
+    if (transparent) {
+        const int w = gfx->width(), h = gfx->height();
+        if (!_off_fb || _off_fb->w() != w || _off_fb->h() != h) {
+            _off_fb = std::make_shared<LedFB<uint16_t>>((uint16_t)w, (uint16_t)h);
+            _off_gfx = std::make_shared<LedFB_GFX>(_off_fb);
+        }
+        target = _off_gfx.get();
+    }
+
     pc_display.setOffset(0, 0);
-    pc_display.setTarget(gfx);
+    pc_display.setTarget(target);
     pc_display.clearDisplay();
     if (_style == 9)
         pc_display.setOffset(_cycle_clk_dx, _cycle_clk_dy);
     pixelclock_render(_style);
     pc_display.setOffset(0, 0);
     pc_display.setTarget(nullptr);
+
+    if (transparent) {
+        const int w = gfx->width(), h = gfx->height();
+        for (int y = 0; y < h; ++y) {
+            const size_t row = (size_t)y * (size_t)w;
+            for (int x = 0; x < w; ++x) {
+                const uint16_t c = _off_fb->at(row + (size_t)x);
+                if (c) gfx->writePixelPreclipped((int16_t)x, (int16_t)y, c);
+            }
+        }
+    }
 }
