@@ -20,7 +20,6 @@
 #include <time.h>
 
 #include "../config/config.h"
-#include "../clocks/cycle_config.h"
 #include "embuifs.hpp"
 #include "char_const.h"
 #include "log.h"
@@ -36,6 +35,7 @@ static portMUX_TYPE weatherMux = portMUX_INITIALIZER_UNLOCKED;
 
 static volatile bool fetchBusy = false;
 static volatile bool fetchKick = false;
+static volatile bool weatherScreenActive = false;
 static volatile unsigned long waitFromMs = 0;
 static volatile unsigned long waitMs = 0;
 
@@ -69,13 +69,7 @@ bool weatherConfigured() {
 }
 
 static bool weatherOnScreen() {
-  if (settings.clockStyle == 14) return true;
-  if (settings.clockStyle != 9) return false;
-  CycleEntry entries[CYCLE_COUNT];
-  if (!parseCycleConfig(settings.cycleConfig, entries)) return true;
-  for (unsigned i = 0; i < CYCLE_COUNT; ++i)
-    if (entries[i].style == 14 && entries[i].seconds) return true;
-  return false;
+  return weatherScreenActive;
 }
 
 WeatherData getWeather() {
@@ -394,4 +388,9 @@ void weatherLoop() {
 void weatherSettingsChanged() {
   _cfgLoaded = false;
   fetchKick = true;
+}
+
+void weatherClockSetActive(bool active) {
+  weatherScreenActive = active;
+  if (active) weatherSettingsChanged();
 }

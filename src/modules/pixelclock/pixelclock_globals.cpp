@@ -87,6 +87,10 @@ const uint16_t SPRITE_COLOR_DEFAULTS[COL_COUNT] = {
 };
 
 void pixelclock_init_defaults() {
+    static bool s_inited = false;
+    if (s_inited) return;
+    s_inited = true;
+
     settings = Settings{};
     strlcpy(settings.cycleConfig, CYCLE_DEFAULT, sizeof(settings.cycleConfig));
 

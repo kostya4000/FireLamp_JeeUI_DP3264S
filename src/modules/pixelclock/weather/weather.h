@@ -68,6 +68,9 @@ bool weatherConfigured();
 // settings or API credentials change).
 void weatherSettingsChanged();
 
+// Mark the weather clock overlay as currently displayed (enables fetching).
+void weatherClockSetActive(bool active);
+
 // Map a WMO weather code to an icon kind.
 WeatherIconKind weatherIconFromCode(int wmoCode);
 

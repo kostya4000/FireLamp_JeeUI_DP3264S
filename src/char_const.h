@@ -157,7 +157,8 @@ static constexpr const char* T_narodmon = "narodmon";               // NarodMon 
 static constexpr const char* T_omnicron = "omnicron";               // CronoS scheduler
 static constexpr const char* T_sensors = "sensors";                 // LABEL Sensor's manager module
 static constexpr const char* T_txtscroll = "txtscroll";             // LABEL Text Scroller module
-static constexpr const char* T_weather = "weather";
+static constexpr const char* T_weather = "weather";                // weather service (OpenWeather) module
+static constexpr const char* T_weatherclock = "weatherclock";      // LABEL weather clock overlay module
 
 
 static constexpr const char* T_color1 = "color1";

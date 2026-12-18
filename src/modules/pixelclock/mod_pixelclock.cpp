@@ -9,7 +9,6 @@
 #include "config/config.h"
 #include "clocks/clock_globals.h"
 #include "display/display.h"
-#include "weather/weather.h"
 
 // Integration globals defined in pixelclock_globals.cpp
 extern Settings settings;
@@ -55,7 +54,7 @@ void PixelClockModule::load_cfg(JsonVariantConst cfg) {
     std::lock_guard<std::mutex> lock(_mtx);
 
     int style = cfg["style"] | _style;
-    if (style < 0 || style > 17) style = 0;
+    if (style < 0 || style > 17 || style == 14) style = 0;
     _style = (uint8_t)style;
 
     _use24h = cfg["use24h"] | _use24h;
@@ -103,12 +102,6 @@ void PixelClockModule::load_cfg(JsonVariantConst cfg) {
     if (cs > 3600) cs = 3600;
     _cycle_seconds = (uint16_t)cs;
 
-    _weather_enabled = cfg["weather_enabled"] | _weather_enabled;
-    _weather_use_fahrenheit = cfg["weather_use_fahrenheit"] | _weather_use_fahrenheit;
-    int wl = cfg["weather_layout"] | _weather_layout;
-    if (wl < 0 || wl > WEATHER_LAYOUT_MAX) wl = 0;
-    _weather_layout = (uint8_t)wl;
-
     settings.clockStyle = _style;
     settings.use24Hour = _use24h;
     settings.hideAmPm = _hide_ampm;
@@ -127,9 +120,6 @@ void PixelClockModule::load_cfg(JsonVariantConst cfg) {
     settings.cycleClkDx = _cycle_clk_dx;
     settings.cycleClkDy = _cycle_clk_dy;
     settings.cycleSeconds = _cycle_seconds;
-    settings.weatherEnabled = _weather_enabled;
-    settings.weatherUseFahrenheit = _weather_use_fahrenheit;
-    settings.weatherLayout = _weather_layout;
     settings.spriteColors[COL_DATE] = _date_color;
     settings.colonBlinkMode = _colon_blink;
     settings.colonBlinkRate = _colon_rate;
@@ -142,7 +132,6 @@ void PixelClockModule::load_cfg(JsonVariantConst cfg) {
     settings.matrixShowDate = _show_date;
     settings.doomShowDate = _show_date;
 
-    weatherSettingsChanged();
     _reset_requested = true;
 }
 
@@ -168,9 +157,6 @@ void PixelClockModule::generate_cfg(JsonVariant cfg) const {
     cfg["cycle_clk_dx"] = _cycle_clk_dx;
     cfg["cycle_clk_dy"] = _cycle_clk_dy;
     cfg["cycle_seconds"] = _cycle_seconds;
-    cfg["weather_enabled"] = _weather_enabled;
-    cfg["weather_use_fahrenheit"] = _weather_use_fahrenheit;
-    cfg["weather_layout"] = _weather_layout;
 }
 
 void PixelClockModule::_draw(LedFB_GFX* gfx) {
@@ -206,9 +192,6 @@ void PixelClockModule::_draw(LedFB_GFX* gfx) {
     settings.cycleClkDx = _cycle_clk_dx;
     settings.cycleClkDy = _cycle_clk_dy;
     settings.cycleSeconds = _cycle_seconds;
-    settings.weatherEnabled = _weather_enabled;
-    settings.weatherUseFahrenheit = _weather_use_fahrenheit;
-    settings.weatherLayout = _weather_layout;
     settings.spriteColors[COL_DATE] = _date_color;
     settings.colonBlinkMode = _colon_blink;
     settings.colonBlinkRate = _colon_rate;

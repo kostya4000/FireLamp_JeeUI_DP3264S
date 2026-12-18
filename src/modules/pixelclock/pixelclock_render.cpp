@@ -3,7 +3,6 @@
 #include "clocks/cycle_config.h"
 #include "config/config.h"
 #include "display/display.h"
-#include "weather/weather.h"
 
 namespace {
 
@@ -21,7 +20,6 @@ void renderStyle(uint8_t style) {
         case 10: displayClockWithAsteroids(); break;
         case 11: displayClockWithDino(); break;
         case 12: displayClockWithMatrixRain(); break;
-        case 14: displayClockWithWeather(); break;
         case 15: displayClockWithBomberman(); break;
         case 16: displayClockWithTron(); break;
         case 17: displayClockWithDoom(); break;
@@ -54,8 +52,7 @@ void renderCycle() {
         started = now;
     }
     for (unsigned n = 0; n < CYCLE_COUNT; ++n) {
-        if (entries[index].seconds &&
-            (entries[index].style != 14 || weatherConfigured())) break;
+        if (entries[index].seconds) break;
         index = (index + 1) % CYCLE_COUNT;
         started = now;
     }
