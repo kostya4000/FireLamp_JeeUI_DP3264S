@@ -29,21 +29,25 @@ void renderStyle(uint8_t style) {
 
 void renderCycle() {
     static char previous[128] = "";
+    static uint16_t lastSeconds = 0;
     static CycleEntry entries[CYCLE_COUNT];
     static unsigned index = 0;
     static uint32_t started = 0, lastRendered = 0;
     uint32_t now = millis();
+    uint16_t cycleSec = settings.cycleSeconds;
+    if (cycleSec < 5) cycleSec = 5;
 
-    if (strcmp(previous, settings.cycleConfig) || now - lastRendered > 2000) {
+    if (strcmp(previous, settings.cycleConfig) || lastSeconds != cycleSec || now - lastRendered > 2000) {
         if (!parseCycleConfig(settings.cycleConfig, entries))
             parseCycleConfig(CYCLE_DEFAULT, entries);
         strlcpy(previous, settings.cycleConfig, sizeof(previous));
+        lastSeconds = cycleSec;
         index = 0;
         started = now;
     }
     lastRendered = now;
 
-    if (entries[index].seconds && now - started >= entries[index].seconds * 1000UL) {
+    if (entries[index].seconds && now - started >= (uint32_t)cycleSec * 1000UL) {
         index = (index + 1) % CYCLE_COUNT;
         started = now;
     }

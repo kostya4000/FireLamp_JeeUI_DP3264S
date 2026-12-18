@@ -107,6 +107,7 @@ void pixelclock_init_defaults() {
     settings.clockY = -1;
     settings.cycleClkDx = 0;
     settings.cycleClkDy = 0;
+    settings.cycleSeconds = 300;
     settings.colonBlinkMode = 1;
     settings.colonBlinkRate = 10;
     settings.tronBikeStyle = 0;

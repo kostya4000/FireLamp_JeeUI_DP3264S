@@ -100,6 +100,7 @@ struct Settings {
   int16_t clockY;           // Standard/Large clock Y, -1 = auto
   int16_t cycleClkDx;       // Cycle All styles: clock scene shift X
   int16_t cycleClkDy;       // Cycle All styles: clock scene shift Y
+  uint16_t cycleSeconds;    // Cycle All styles: seconds per style (5..3600)
   uint8_t clockPosition;    // 0=Center, 1=Left, 2=Right
   int8_t clockOffset;       // Fine-tune clock position (-10 to +10)
   bool showClock;           // Show clock in metrics mode

@@ -97,6 +97,10 @@ void PixelClockModule::load_cfg(JsonVariantConst cfg) {
     _clock_y = cfg["clock_y"] | (int)_clock_y;
     _cycle_clk_dx = cfg["cycle_clk_dx"] | (int)_cycle_clk_dx;
     _cycle_clk_dy = cfg["cycle_clk_dy"] | (int)_cycle_clk_dy;
+    int cs = cfg["cycle_seconds"] | (int)_cycle_seconds;
+    if (cs < 5) cs = 5;
+    if (cs > 3600) cs = 3600;
+    _cycle_seconds = (uint16_t)cs;
 
     settings.clockStyle = _style;
     settings.use24Hour = _use24h;
@@ -115,6 +119,7 @@ void PixelClockModule::load_cfg(JsonVariantConst cfg) {
     settings.clockY = _clock_y;
     settings.cycleClkDx = _cycle_clk_dx;
     settings.cycleClkDy = _cycle_clk_dy;
+    settings.cycleSeconds = _cycle_seconds;
     settings.spriteColors[COL_DATE] = _date_color;
     settings.colonBlinkMode = _colon_blink;
     settings.colonBlinkRate = _colon_rate;
@@ -151,6 +156,7 @@ void PixelClockModule::generate_cfg(JsonVariant cfg) const {
     cfg["clock_y"] = _clock_y;
     cfg["cycle_clk_dx"] = _cycle_clk_dx;
     cfg["cycle_clk_dy"] = _cycle_clk_dy;
+    cfg["cycle_seconds"] = _cycle_seconds;
 }
 
 void PixelClockModule::_draw(LedFB_GFX* gfx) {
@@ -185,6 +191,7 @@ void PixelClockModule::_draw(LedFB_GFX* gfx) {
     settings.clockY = _clock_y;
     settings.cycleClkDx = _cycle_clk_dx;
     settings.cycleClkDy = _cycle_clk_dy;
+    settings.cycleSeconds = _cycle_seconds;
     settings.spriteColors[COL_DATE] = _date_color;
     settings.colonBlinkMode = _colon_blink;
     settings.colonBlinkRate = _colon_rate;
