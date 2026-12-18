@@ -152,20 +152,23 @@
 
      void flip_dma_output_buffer(int back_buffer_id);
 
-     // Row double-buffer engine: two row buffers in internal RAM, the DMA
-     // alternates between them and calls cb() for the buffer that just
-     // finished so the CPU can refill it with the next row.
+     // Row ring-buffer engine: N buffers in internal RAM, the DMA cycles
+     // through them and calls cb() for each finished buffer so the CPU can
+     // refill it ahead of time (absorbs CPU stalls during flash operations).
      typedef void (*row_fill_cb_t)(uint16_t *buf, void *arg);
-     bool begin_row_engine(uint16_t *buf0, uint16_t *buf1, size_t row_bytes,
+     bool begin_row_engine(uint16_t **bufs, int nbufs, size_t row_bytes,
                            row_fill_cb_t cb, void *arg);
 
+     static constexpr int ROW_BUF_MAX = 16;
   private:
      static void IRAM_ATTR row_isr(void *arg);
      static bool IRAM_ATTR row_eof_cb(gdma_channel_handle_t chan,
                                       gdma_event_data_t *ev, void *ud);
-     static void row_fill_task(void *arg);
+     static void IRAM_ATTR row_fill_task(void *arg);
      HUB75_DMA_DESCRIPTOR_T* _row_desc = nullptr;
-     uint16_t* _row_buf[2] = {nullptr, nullptr};
+     uint16_t* _row_buf[ROW_BUF_MAX] = {nullptr};
+     int       _row_bufs = 0;
+     int       _row_desc_per_buf = 0;
      size_t    _row_bytes = 0;
      row_fill_cb_t _row_cb = nullptr;
      void*     _row_arg = nullptr;
@@ -179,7 +182,7 @@
     config_t _cfg;
 
     volatile lcd_cam_dev_t* _dev;   
-    gdma_channel_handle_t dma_chan; 
+    gdma_channel_handle_t dma_chan = nullptr; 
 
     uint32_t _dmadesc_count  = 0;   // number of dma decriptors
 	

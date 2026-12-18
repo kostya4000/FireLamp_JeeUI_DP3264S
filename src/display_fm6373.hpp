@@ -107,7 +107,11 @@ private:
 
     FM6373Bus bus;
     FM6373Bus::config_t _cfg{};
-    uint16_t *row_buf[2] = {nullptr, nullptr};
+    // Ring of DMA row buffers in internal RAM. 10 buffers give ~9 ms of
+    // run-ahead at 3.2 MHz so CPU stalls during flash/NVS writes do not
+    // corrupt the DMA timing stream.
+    static constexpr int ROW_BUFS = 10;
+    uint16_t *row_buf[ROW_BUFS] = {};
 
     static constexpr int SNAPS = 3;      // triple snapshot in internal RAM
     CRGB *snap = nullptr;
@@ -261,7 +265,7 @@ private:
         return w;
     }
 
-    static void fill_cb(uint16_t *buf, void *arg) {
+    static void IRAM_ATTR fill_cb(uint16_t *buf, void *arg) {
         auto *e = static_cast<FM6373_DisplayEngine *>(arg);
         const size_t off = e->next_off;
 #ifdef FM6373_FPS_DEBUG
@@ -460,13 +464,19 @@ public:
             delayMicroseconds(1);
         }
 
-        for (int i = 0; i < 2; ++i)
+        for (int i = 0; i < ROW_BUFS; ++i) {
             row_buf[i] = (uint16_t *)heap_caps_aligned_alloc(64, ROW_WORDS * 2,
                                                              MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
-        if (!row_buf[0] || !row_buf[1]) return;
+            if (!row_buf[i]) return;
+        }
 
+        // Snapshots are only read by the CPU row generator (not by DMA), so
+        // keep them in PSRAM and leave internal RAM for the DMA ring.
         snap = (CRGB *)heap_caps_malloc(SNAPS * (size_t)W * H * sizeof(CRGB),
-                                        MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+                                        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!snap)
+            snap = (CRGB *)heap_caps_malloc(SNAPS * (size_t)W * H * sizeof(CRGB),
+                                            MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
         _scan_up = (uint16_t *)heap_caps_malloc(SCAN_PERIOD * sizeof(uint16_t),
                                                 MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
         _scan_run = (uint16_t *)heap_caps_malloc(SCAN_PERIOD * sizeof(uint16_t),
@@ -523,7 +533,7 @@ public:
 
         bus.config(cfg);
         if (!bus.init()) return;
-        bus.begin_row_engine(row_buf[0], row_buf[1], ROW_WORDS * 2, fill_cb, this);
+        bus.begin_row_engine(row_buf, ROW_BUFS, ROW_WORDS * 2, fill_cb, this);
     }
 
     const Pins &pins() const { return _p; }

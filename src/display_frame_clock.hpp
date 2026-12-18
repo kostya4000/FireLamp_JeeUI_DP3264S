@@ -5,8 +5,9 @@
  */
 #pragma once
 #include <stdint.h>
+#include <esp_attr.h>
 
-void display_frame_clock_mark(int64_t now_us, int64_t period_us);
+void IRAM_ATTR display_frame_clock_mark(int64_t now_us, int64_t period_us);
 int64_t display_next_frame_time_us();
 int64_t display_frame_period_us();
 uint32_t display_frame_counter();

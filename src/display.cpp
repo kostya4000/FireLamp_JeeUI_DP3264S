@@ -62,7 +62,7 @@ int64_t g_frame_last_us = 0;
 int64_t g_frame_period_us = 0;
 uint32_t g_frame_seq = 0;
 
-void display_frame_clock_mark(int64_t now_us, int64_t period_us) {
+void IRAM_ATTR display_frame_clock_mark(int64_t now_us, int64_t period_us) {
     portENTER_CRITICAL(&g_frame_clk_mux);
     if (!now_us) {
         g_frame_last_us = 0;

@@ -235,7 +235,10 @@
       .sibling_chan = NULL,
       .direction = GDMA_CHANNEL_DIRECTION_TX,
       .flags = {
-        .reserve_sibling = 0
+        // Keep the RX sibling of the LCD TX pair reserved, so ADC continuous
+        // or I2S (used by the equalizer) can never be paired onto the same
+        // GDMA pair as the panel stream.
+        .reserve_sibling = 1
       }
     };
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 4, 0)
@@ -479,7 +482,7 @@
     auto &out = GDMA.channel[self->_row_channel].out;
     if (out.int_st.out_done) {
       out.int_clr.out_done = 1;
-      if (++self->_row_desc_count >= 2) {
+      if (++self->_row_desc_count >= self->_row_desc_per_buf) {
         self->_row_desc_count = 0;
         BaseType_t hp = pdFALSE;
         if (self->_row_task) vTaskNotifyGiveFromISR(self->_row_task, &hp);
@@ -488,37 +491,39 @@
     }
   }
 
-  void FM6373Bus::row_fill_task(void *arg)
+  void IRAM_ATTR FM6373Bus::row_fill_task(void *arg)
   {
     FM6373Bus *self = (FM6373Bus *)arg;
     for (;;) {
-      ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-      if (self->_row_cb) {
+      // One notification per completed buffer. If the CPU was stalled (e.g.
+      // flash cache disable during NVS/LittleFS write), several notifications
+      // accumulate; refill all of them so the ring stays in phase with DMA.
+      uint32_t pending = ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+      while (pending-- && self->_row_cb) {
         self->_row_cb(self->_row_buf[self->_row_fill_idx], self->_row_arg);
-        self->_row_fill_idx ^= 1;
+        if (++self->_row_fill_idx >= self->_row_bufs) self->_row_fill_idx = 0;
       }
     }
   }
 
-  bool FM6373Bus::begin_row_engine(uint16_t *buf0, uint16_t *buf1,
+  bool FM6373Bus::begin_row_engine(uint16_t **bufs, int nbufs,
                                         size_t row_bytes, row_fill_cb_t cb, void *arg)
   {
-    _row_buf[0] = buf0;
-    _row_buf[1] = buf1;
+    if (!bufs || nbufs < 2 || nbufs > ROW_BUF_MAX) return false;
+    _row_bufs = nbufs;
+    for (int i = 0; i < nbufs; ++i) _row_buf[i] = bufs[i];
     _row_bytes = row_bytes;
     _row_cb = cb;
     _row_arg = arg;
     _row_fill_idx = 0;
 
-    const int N = 4;
+    const int desc_per_buf = (int)((row_bytes + FM_DMA_MAX - 1) / FM_DMA_MAX);
+    const int N = nbufs * desc_per_buf;
+    _row_desc_per_buf = desc_per_buf;
+    _row_desc_count = 0;
     _row_desc = (HUB75_DMA_DESCRIPTOR_T*)heap_caps_aligned_alloc(
         16, sizeof(HUB75_DMA_DESCRIPTOR_T) * N, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
     if (!_row_desc) {  return false; }
-
-    size_t c0 = row_bytes;
-    if (c0 > (size_t)FM_DMA_MAX) c0 = FM_DMA_MAX;
-    c0 &= ~3u;
-    size_t c1 = row_bytes - c0;
 
     auto setup = [&](int i, void *buf, size_t len, bool eof, int next) {
       _row_desc[i].dw0.owner = DMA_DESCRIPTOR_BUFFER_OWNER_DMA;
@@ -528,10 +533,22 @@
       _row_desc[i].buffer = buf;
       _row_desc[i].next = &_row_desc[next];
     };
-    setup(0, (uint8_t*)buf0,      c0, false, 1);
-    setup(1, (uint8_t*)buf0 + c0, c1, true,  2);
-    setup(2, (uint8_t*)buf1,      c0, false, 3);
-    setup(3, (uint8_t*)buf1 + c0, c1, true,  0);
+
+    for (int b = 0; b < nbufs; ++b) {
+      size_t off = 0;
+      for (int d = 0; d < desc_per_buf; ++d) {
+        size_t len = row_bytes - off;
+        if (len > (size_t)FM_DMA_MAX) len = FM_DMA_MAX;
+        len &= ~3u;
+        if (len == 0) len = 4;
+        const int idx = b * desc_per_buf + d;
+        const bool eof = (d == desc_per_buf - 1);
+        const int next = (idx + 1) % N;
+        setup(idx, (uint8_t *)_row_buf[b] + off, len, eof, next);
+        off += len;
+        if (off >= row_bytes) break;
+      }
+    }
 
     int ch = 0;
     if (gdma_get_group_channel_id(dma_chan, NULL, &ch) != ESP_OK) {
@@ -543,9 +560,9 @@
       return false;
     }
 
-    if (_row_cb) {              // preload both row buffers, rows 0 and 1
-      _row_cb(_row_buf[0], _row_arg);
-      _row_cb(_row_buf[1], _row_arg);
+    if (_row_cb) {              // preload the whole ring with upcoming chunks
+      for (int i = 0; i < nbufs; ++i)
+        _row_cb(_row_buf[i], _row_arg);
       _row_fill_idx = 0;
     }
 
