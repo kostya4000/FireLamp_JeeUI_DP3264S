@@ -84,6 +84,26 @@ static void _renderTextMask(const char* str) {
   s_dateMaskW = maxx + 1;
 }
 
+bool clockLangRu() {
+  const char* lng = embui.getLang();
+  return lng && strcmp(lng, "ru") == 0;
+}
+
+int localizedTextWidth(const char* s) {
+  if (!s) return 0;
+  _renderTextMask(s);
+  return s_dateMaskW;
+}
+
+int drawLocalizedText(int x, int y, const char* s, uint16_t color) {
+  if (!s) return 0;
+  _renderTextMask(s);
+  const uint8_t* fb = s_dateMask ? s_dateMask->getFramebuffer() : nullptr;
+  if (!fb) return 0;
+  pc_display.blitMask(x, y, fb, SCREEN_WIDTH, 8, color);
+  return s_dateMaskW;
+}
+
 // Time-digit + colon color for the ACTIVE clock style. Each style keeps its own
 // digit color (COL_DIGITS_S0 + style). Custom rotation (style 9) shows each clock
 // in its own color. Declared in display.h so every renderer can call it in place

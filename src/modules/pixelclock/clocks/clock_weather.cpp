@@ -291,6 +291,25 @@ static void printAt(int x, int y, const char* s, uint16_t color, int size = 1) {
   pc_display.setTextColor(DISPLAY_WHITE);
 }
 
+// Localized single-line labels: the 5x8 built-in font has no Cyrillic, so
+// Russian strings go through the U8G2 5x8 Cyrillic mask renderer instead.
+static void printLabelAt(int x, int y, const char* en, const char* ru, uint16_t color) {
+  if (clockLangRu()) drawLocalizedText(x, y, ru, color);
+  else printAt(x, y, en, color);
+}
+
+static void printLabelCentered(int y, const char* en, const char* ru, uint16_t color) {
+  if (clockLangRu()) {
+    int w = localizedTextWidth(ru);
+    int x = (SCREEN_WIDTH - w) / 2;
+    drawLocalizedText(x < 0 ? 0 : x, y, ru, color);
+  } else {
+    int w = (int)strlen(en) * 6;
+    int x = (SCREEN_WIDTH - w) / 2;
+    printAt(x < 0 ? 0 : x, y, en, color);
+  }
+}
+
 // 13x13 forecast icon with one-pixel motion. `phase` keeps neighbouring icons
 // out of step with each other.
 static void drawMiniIcon(int x, int y, int code, int phase) {
@@ -358,7 +377,24 @@ static void drawMiniIcon(int x, int y, int code, int phase) {
   }
 }
 
-static const char* const DAY_NAMES[] = {"SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"};
+static const char* const DAY_NAMES_EN[] = {"SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"};
+static const char* const DAY_NAMES_RU[] = {"Вс", "Пн", "Вт", "Ср", "Чт", "Пт", "Сб"};
+
+static const char* dayName(int wday) {
+  if (wday < 0 || wday > 6) return "";
+  return clockLangRu() ? DAY_NAMES_RU[wday] : DAY_NAMES_EN[wday];
+}
+
+static int dayNameWidth(int wday) {
+  const char* s = dayName(wday);
+  return clockLangRu() ? localizedTextWidth(s) : (int)strlen(s) * 6;
+}
+
+static void drawDayName(int x, int y, int wday, uint16_t color) {
+  if (wday < 0 || wday > 6) return;
+  if (clockLangRu()) drawLocalizedText(x, y, DAY_NAMES_RU[wday], color);
+  else printAt(x, y, DAY_NAMES_EN[wday], color);
+}
 
 struct ForecastInk {
   uint16_t temp, accent, dim, line;
@@ -381,7 +417,8 @@ static void drawForecastLeft(const WeatherData& wx, const IconScene& scene, bool
     snprintf(buf, sizeof(buf), "%02d%c%02d", displayHour, shouldShowColon() ? ':' : ' ', displayMin);
     printAt(2, 2, buf, digitColor(), 2);  // no AM/PM: the left half has no room for it
   } else {
-    printAt(2, 6, !ntpSynced ? "Syncing.." : "Time Error", DISPLAY_WHITE);
+    printLabelAt(2, 6, !ntpSynced ? "Syncing.." : "Time Error",
+                 !ntpSynced ? "Синхр.." : "Сбой NTP", DISPLAY_WHITE);
   }
 
   drawWeatherIcon(2, 22, weatherIconFromCode(wx.weatherCode), scene);
@@ -406,7 +443,7 @@ static void drawForecastRows(const WeatherData& wx, const ForecastInk& ink) {
     int y = 2 + i * 21;
     if (i < WEATHER_FORECAST_DAYS - 1) pc_display.drawFastHLine(66, y + 19, 60, ink.line);
     if (d.wday < 0 || d.wday > 6) continue;
-    printAt(67, y + 1, DAY_NAMES[d.wday], ink.dim);
+    drawDayName(67, y + 1, d.wday, ink.dim);
     precipText(buf, sizeof(buf), d.precipChance, true);
     printAt(67, y + 10, buf, ink.accent);
     drawMiniIcon(92, y + 2, d.weatherCode, i);
@@ -427,7 +464,7 @@ static void drawForecastColumns(const WeatherData& wx, const ForecastInk& ink) {
     auto centred = [&](int y, const char* s, uint16_t c) {
       printAt(x + (21 - (int)strlen(s) * 6) / 2, y, s, c);
     };
-    centred(2, DAY_NAMES[d.wday], ink.dim);
+    drawDayName(x + (21 - dayNameWidth(d.wday)) / 2, 2, d.wday, ink.dim);
     drawMiniIcon(x + 4, 13, d.weatherCode, i);
     snprintf(buf, sizeof(buf), "%d", toUnit(d.tempMaxC));
     centred(30, buf, ink.temp);
@@ -441,7 +478,7 @@ static void drawForecastColumns(const WeatherData& wx, const ForecastInk& ink) {
 // Temperature curve over rain chance bars for the coming hours
 static void drawForecastHours(const WeatherData& wx, const ForecastInk& ink) {
   const int gx = 66, gy = 12, gh = 36, n = WEATHER_FORECAST_HOURS;
-  printAt(66, 1, "NEXT 12H", ink.dim);
+  printLabelAt(66, 1, "NEXT 12H", "12 ЧАСОВ", ink.dim);
   float tmin = wx.hourTempC[0], tmax = wx.hourTempC[0];
   for (int i = 1; i < n; i++) {
     tmin = min(tmin, wx.hourTempC[i]);
@@ -482,7 +519,7 @@ static void drawForecastHours(const WeatherData& wx, const ForecastInk& ink) {
 static void drawForecastTomorrow(const WeatherData& wx, const ForecastInk& ink) {
   char buf[16];
   const WeatherDay& d = wx.days[0];
-  printAt(66, 1, "TOMORROW", ink.dim);
+  printLabelAt(66, 1, "TOMORROW", "ЗАВТРА", ink.dim);
   IconScene s;
   s.code = d.weatherCode;
   s.night = false;
@@ -512,7 +549,7 @@ static void drawForecastTomorrow(const WeatherData& wx, const ForecastInk& ink) 
     const WeatherDay& n = wx.days[i];
     if (n.wday < 0 || n.wday > 6) continue;
     int y = 46 + (i - 1) * 10;
-    printAt(66, y, DAY_NAMES[n.wday], ink.dim);
+    drawDayName(66, y, n.wday, ink.dim);
     snprintf(buf, sizeof(buf), "%d/%d", toUnit(n.tempMaxC), toUnit(n.tempMinC));
     printAt(127 - strlen(buf) * 6, y, buf, ink.temp);
   }
@@ -581,24 +618,20 @@ void displayClockWithWeather() {
     pc_display.setTextColor(DISPLAY_WHITE);
     drawMeridiemIndicator(112, WTIME_Y + 4, isPM);
   } else {
-    pc_display.setTextSize(1);
-    pc_display.setCursor(20, WTIME_Y + 4);
-    pc_display.print(!ntpSynced ? "Syncing time..." : "Time Error");
+    printLabelCentered(WTIME_Y + 4, !ntpSynced ? "Syncing time..." : "Time Error",
+                       !ntpSynced ? "Синхр. времени..." : "Ошибка времени", DISPLAY_WHITE);
   }
 
   // --- Weather block ---
   pc_display.setTextSize(1);
 
   if (!settings.weatherEnabled || !weatherConfigured()) {
-    pc_display.setCursor(22, 34);
-    pc_display.print("Weather not set up");
-    pc_display.setCursor(13, 46);
-    pc_display.print("Enable it in the web UI");
+    printLabelCentered(34, "Weather not set up", "Погода не настроена", DISPLAY_WHITE);
+    printLabelCentered(46, "Enable in web UI", "Настройте в веб-меню", DISPLAY_WHITE);
     return;
   }
   if (!wx.valid) {
-    pc_display.setCursor(28, 38);
-    pc_display.print("Fetching weather...");
+    printLabelCentered(38, "Fetching weather...", "Загрузка погоды...", DISPLAY_WHITE);
     return;
   }
 
@@ -606,22 +639,39 @@ void displayClockWithWeather() {
   drawTemperature(52, WICON_Y + 3, wx.tempC);
 
   // --- Details row: min/max + humidity alternating with sun times ---
-  char line[30];
+  char line[40];
+  uint16_t detailColor = SPRITE_COLOR(COL_WEATHER_DETAIL);
+  pc_display.setTextColor(detailColor);
   if ((millis() / WDETAIL_SWAP_MS) % 2 == 0) {
     float lo = wx.tempMinC, hi = wx.tempMaxC;
     if (settings.weatherUseFahrenheit) {
       lo = lo * 9.0f / 5.0f + 32.0f;
       hi = hi * 9.0f / 5.0f + 32.0f;
     }
-    snprintf(line, sizeof(line), "%d\x18 %d\x19  %d%% RH", (int)roundf(hi),
-             (int)roundf(lo), wx.humidity);
+    if (clockLangRu()) {
+      snprintf(line, sizeof(line), "%d\x18 %d\x19 %d%%", (int)roundf(hi),
+               (int)roundf(lo), wx.humidity);
+      const char* suffix = " влажн.";
+      int w1 = (int)strlen(line) * 6;
+      int w2 = localizedTextWidth(suffix);
+      int x = (SCREEN_WIDTH - w1 - w2) / 2;
+      if (x < 0) x = 0;
+      pc_display.setCursor(x, WDETAIL_Y);
+      pc_display.print(line);
+      drawLocalizedText(x + w1, WDETAIL_Y, suffix, detailColor);
+    } else {
+      snprintf(line, sizeof(line), "%d\x18 %d\x19  %d%% RH", (int)roundf(hi),
+               (int)roundf(lo), wx.humidity);
+      int w = strlen(line) * 6;
+      pc_display.setCursor((SCREEN_WIDTH - w) / 2, WDETAIL_Y);
+      pc_display.print(line);
+    }
   } else {
     snprintf(line, sizeof(line), "\x18%s  \x19%s", wx.sunrise, wx.sunset);
+    int w = strlen(line) * 6;
+    pc_display.setCursor((SCREEN_WIDTH - w) / 2, WDETAIL_Y);
+    pc_display.print(line);
   }
-  int w = strlen(line) * 6;
-  pc_display.setTextColor(SPRITE_COLOR(COL_WEATHER_DETAIL));
-  pc_display.setCursor((SCREEN_WIDTH - w) / 2, WDETAIL_Y);
-  pc_display.print(line);
   pc_display.setTextColor(DISPLAY_WHITE);
 
   if (!wifiConnected) {

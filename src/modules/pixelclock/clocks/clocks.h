@@ -67,6 +67,12 @@ void drawDateOutline(int x, int y, const struct tm* t);
 // outline=true adds a 1px dark contour (Doom Fire). No-op when weekdayFmt==0.
 void drawWeekday(int auto_y, const struct tm* t, bool outline = false);
 
+// Web-panel language is Russian (used by weather clock labels).
+bool clockLangRu();
+// Draw a UTF-8 string (RU/EN) at (x, y) with the 5x8 U8G2 font; returns width in px.
+int localizedTextWidth(const char* s);
+int drawLocalizedText(int x, int y, const char* s, uint16_t color);
+
 // Digit bounce animation shared by multiple clocks
 void triggerDigitBounce(int digitIndex);
 void updateDigitBounce();
