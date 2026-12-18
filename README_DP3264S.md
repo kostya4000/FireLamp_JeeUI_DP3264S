@@ -225,7 +225,9 @@
   менять стиль (5–3600, по умолчанию 300); `cycle_clk_dx`/`cycle_clk_dy` —
   сдвиг сцены активного стиля вместе с часами (0 = без сдвига), а позиция
   дня недели задаётся общими `weekday_x`/`weekday_y` и работает в том числе
-  в Cycle All.
+  в Cycle All. В автопереключение входят Mario, Space Invaders, Pong,
+  Pac-Man, Snake, Tetris, Asteroids, Dino Runner, Matrix Rain, Bomberman,
+  TRON и Doom Fire; стили Standard и Large в Cycle All не участвуют.
 - **Порядок слоёв**: эквалайзер рисуется самым нижним слоем (`layer -2`),
   стили PixelClock — над ним (`layer -1`), обычные оверлеи («MQTT-датчики»,
   «Часы», «Тетрис», «Now Playing», «Бегущая строка») — поверх (`layer 0`).
