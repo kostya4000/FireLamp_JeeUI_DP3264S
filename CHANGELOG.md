@@ -1,5 +1,15 @@
 # Change Log
 
+## 4.2.45
+ - Calendar visual redesign for readability:
+   - month grid uses 4×7 digits (one row taller than before) inside 9×7 tiles
+     with 1 px black gaps between columns and alternating dark backgrounds for
+     even/odd weeks instead of grid lines crossing the glyphs
+   - weekend/holiday cells and weekday headers (Сб/Вс) use dark red tile
+     backgrounds with red text; today is a bright green/red tile with black
+     digits
+   - weekday header labels on separate tiles; cleaner table appearance
+
 ## 4.2.44
  - Calendar module fixes:
    - flip clock digits: glyph table moved from inline header variable to
