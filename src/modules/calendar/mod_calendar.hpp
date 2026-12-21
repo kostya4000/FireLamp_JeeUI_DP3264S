@@ -19,6 +19,7 @@ class CalendarModule : public GenericModule, public Task {
     bool _holiday_auto{true};
     String _holiday_manual;
     bool _swap_sides{false};     // calendar left, clock right
+    bool _full_calendar{true};   // full-width calendar, time in top line
     int16_t _date_x{0};          // bottom date/holiday line position
     int16_t _date_y{56};
 
@@ -39,9 +40,13 @@ class CalendarModule : public GenericModule, public Task {
     // cached text masks (5x8 U8g2 font)
     std::unique_ptr<Arduino_Canvas_Mono> _title_mask;
     std::unique_ptr<Arduino_Canvas_Mono> _hdr_mask;
+    std::unique_ptr<Arduino_Canvas_Mono> _top_full_mask;
+    std::unique_ptr<Arduino_Canvas_Mono> _hdr_full_mask;
     std::unique_ptr<Arduino_Canvas_Mono> _hol_mask;
     int _title_key{-1};
     int _hdr_key{-1};
+    int _top_full_key{-1};
+    int _hdr_full_key{-1};
     String _hol_drawn;
     int _hol_px{0};
     int _hol_mask_w{0};

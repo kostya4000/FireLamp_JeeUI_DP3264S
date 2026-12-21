@@ -1,5 +1,14 @@
 # Change Log
 
+## 4.2.48
+ - Calendar module: new full-screen calendar mode (`full_calendar`, default on):
+   calendar uses the whole 128 px width with 7 x 18 px columns and standard
+   5x7 black digits on filled light/red tiles; top line shows month/year and
+   current time (HH:MM), weekday headers below, bottom date/holiday ticker
+   unchanged. Much more legible than the split 70 px grid.
+ - Split mode (clock + calendar, clock types, swap_sides, date_x/date_y)
+   remains available by disabling «Календарь во весь экран».
+
 ## 4.2.47
  - Calendar readability: restored filled day/header cells with black digits —
    light tiles (`0xFFFF`/`0xCE79`) for weekdays, bright red tiles

@@ -18,6 +18,7 @@ static constexpr const char* T_cal_blink      = "blink_colon";
 static constexpr const char* T_cal_auto       = "holiday_auto";
 static constexpr const char* T_cal_text       = "holiday_text";
 static constexpr const char* T_cal_swap       = "swap_sides";
+static constexpr const char* T_cal_full       = "full_calendar";
 static constexpr const char* T_cal_date_x     = "date_x";
 static constexpr const char* T_cal_date_y     = "date_y";
 
@@ -209,6 +210,7 @@ void CalendarModule::load_cfg(JsonVariantConst cfg){
         if (cfg[T_cal_text].is<const char*>())
             _holiday_manual = cfg[T_cal_text].as<const char*>();
         _swap_sides = cfg[T_cal_swap] | _swap_sides;
+        _full_calendar = cfg[T_cal_full] | _full_calendar;
         int dx = cfg[T_cal_date_x] | (int)_date_x;
         if (dx < -128) dx = -128;
         if (dx > 128) dx = 128;
@@ -233,6 +235,7 @@ void CalendarModule::generate_cfg(JsonVariant cfg) const{
     cfg[T_cal_auto] = _holiday_auto;
     cfg[T_cal_text] = _holiday_manual;
     cfg[T_cal_swap] = _swap_sides;
+    cfg[T_cal_full] = _full_calendar;
     cfg[T_cal_date_x] = _date_x;
     cfg[T_cal_date_y] = _date_y;
 }
@@ -389,6 +392,55 @@ void CalendarModule::_draw(LedFB_GFX* gfx){
         _hdr_key = hdr_key;
     }
 
+    if (_full_calendar){
+        int hh_disp = t.tm_hour;
+        if (!_use24h){
+            hh_disp %= 12;
+            if (hh_disp == 0) hh_disp = 12;
+        }
+        int top_key = ((((year * 12 + t.tm_mon) * 2 + (ru ? 1 : 0)) * 24 + hh_disp) * 60 + t.tm_min) * 2 + (_use24h ? 1 : 0);
+        if (!_top_full_mask || top_key != _top_full_key){
+            _top_full_mask = std::make_unique<Arduino_Canvas_Mono>(128, 8, nullptr);
+            if (_top_full_mask->begin()){
+                _top_full_mask->fillScreen(0);
+                _top_full_mask->setFont(fonts[0]);
+                _top_full_mask->setUTF8Print(true);
+                _top_full_mask->setTextWrap(false);
+                _top_full_mask->setTextColor(0xFFFF);
+                char title[24];
+                snprintf(title, sizeof(title), "%s %d",
+                         ru ? kCalMonRu[t.tm_mon] : kCalMonEn[t.tm_mon], year);
+                _top_full_mask->setCursor(1, 6);
+                _top_full_mask->print(title);
+                char tbuf[8];
+                snprintf(tbuf, sizeof(tbuf), "%02d:%02d", hh_disp, t.tm_min);
+                int tw = utf8Count(tbuf) * 5;
+                int tx = 126 - tw;
+                if (tx < 60) tx = 60;
+                _top_full_mask->setCursor(tx, 6);
+                _top_full_mask->print(tbuf);
+            }
+            _top_full_key = top_key;
+        }
+        if (!_hdr_full_mask || hdr_key != _hdr_full_key){
+            _hdr_full_mask = std::make_unique<Arduino_Canvas_Mono>(128, 8, nullptr);
+            if (_hdr_full_mask->begin()){
+                _hdr_full_mask->fillScreen(0);
+                _hdr_full_mask->setFont(fonts[0]);
+                _hdr_full_mask->setUTF8Print(true);
+                _hdr_full_mask->setTextWrap(false);
+                _hdr_full_mask->setTextColor(0xFFFF);
+                const char* const* wd = ru ? kCalWdRu : kCalWdEn;
+                for (int c = 0; c < 7; ++c){
+                    _hdr_full_mask->setCursor(5 + c * 18, 6);
+                    _hdr_full_mask->print(wd[c]);
+                }
+            }
+            _hdr_full_key = hdr_key;
+        }
+    }
+
+    if (!_full_calendar){
     // ---- clock block (left or right depending on swap_sides) ----
     int hh = t.tm_hour;
     if (!_use24h){
@@ -469,43 +521,84 @@ void CalendarModule::_draw(LedFB_GFX* gfx){
         TetrisClock::draw_gfx(gfx, _tet_state, t, _swap_sides ? 33 : -36, 4, 2, 3);
     }
 
-    // ---- calendar block (right or left depending on swap_sides) ----
-    if (_title_mask)
-        blitMaskSpan(gfx, cal_x, CAL_Y_TITLE, _title_mask->getFramebuffer(),
-                     70, 0, 70, 7, COL_YELLOW);
-    // Filled weekday header tiles (black labels); weekend tiles red.
-    for (int c = 0; c < 7; ++c){
-        uint16_t bg = (c >= 5) ? COL_TILE_RED_E : COL_HDR_TILE;
-        gfxh::fillRect(gfx, cal_x + c * CAL_CELL_W, CAL_Y_HDR, 9, 7, bg);
-    }
-    if (_hdr_mask){
-        const uint8_t* fb = _hdr_mask->getFramebuffer();
-        const int bw = (70 + 7) / 8;
-        for (int j = 0; j < 7; ++j)
-            for (int i = 0; i < 70; ++i)
-                if (fb[j * bw + (i >> 3)] & (0x80 >> (i & 7)))
-                    gfxh::px(gfx, cal_x + i, CAL_Y_HDR + j, 0);
     }
 
-    // Calendar table: every day cell is filled (light / red weekends) with
-    // black digits; alternating shades mark weeks.
+    // ---- calendar ----
     const int first = weekdayMon(year, month, 1);
     const int ndays = daysInMonth(year, month);
     const bool have_local = (now_t >= 1700000000);
-    for (int week = 0; week < 6; ++week){
-        const bool odd = (week & 1) != 0;
-        for (int col = 0; col < 7; ++col){
-            int day = week * 7 + col - first + 1;
-            if (day < 1 || day > ndays) continue;
-            const int tx = cal_x + col * CAL_CELL_W;
-            const int ty = CAL_Y_DAYS + week * CAL_ROW_H;
-            const bool red = isRedDay(year, month, day);
-            const bool today = have_local && (day == t.tm_mday);
-            uint16_t bg = red ? (odd ? COL_TILE_RED_O : COL_TILE_RED_E)
-                              : (odd ? COL_TILE_ODD : COL_TILE_EVEN);
-            if (today) bg = COL_TODAY;
-            gfxh::fillRect(gfx, tx, ty, 9, 7, bg);
-            drawCalDate(gfx, day, tx, ty, 0);
+
+    if (_full_calendar){
+        // Full-width calendar: month/time on top line, 7 x 18 px columns,
+        // 5x7 black digits on filled light/red tiles.
+        if (_top_full_mask)
+            blitMaskSpan(gfx, 0, 0, _top_full_mask->getFramebuffer(), 128, 0, 128, 7, COL_YELLOW);
+        for (int c = 0; c < 7; ++c)
+            gfxh::fillRect(gfx, 1 + c * 18, CAL_Y_HDR, 17, 7,
+                           (c >= 5) ? COL_TILE_RED_E : COL_HDR_TILE);
+        if (_hdr_full_mask){
+            const uint8_t* fb = _hdr_full_mask->getFramebuffer();
+            const int bw = (128 + 7) / 8;
+            for (int j = 0; j < 7; ++j)
+                for (int i = 0; i < 128; ++i)
+                    if (fb[j * bw + (i >> 3)] & (0x80 >> (i & 7)))
+                        gfxh::px(gfx, i, CAL_Y_HDR + j, 0);
+        }
+        for (int week = 0; week < 6; ++week){
+            const bool odd = (week & 1) != 0;
+            for (int col = 0; col < 7; ++col){
+                int day = week * 7 + col - first + 1;
+                if (day < 1 || day > ndays) continue;
+                const int tx = 1 + col * 18;
+                const int ty = CAL_Y_DAYS + week * CAL_ROW_H;
+                const bool red = isRedDay(year, month, day);
+                const bool today = have_local && (day == t.tm_mday);
+                uint16_t bg = red ? (odd ? COL_TILE_RED_O : COL_TILE_RED_E)
+                                  : (odd ? COL_TILE_ODD : COL_TILE_EVEN);
+                if (today) bg = COL_TODAY;
+                gfxh::fillRect(gfx, tx, ty, 17, 7, bg);
+                if (day >= 10){
+                    flipdraw::drawDigitPart(gfx, day / 10, tx + 3, ty, 1, 0, 0, 64);
+                    flipdraw::drawDigitPart(gfx, day % 10, tx + 9, ty, 1, 0, 0, 64);
+                } else {
+                    flipdraw::drawDigitPart(gfx, day, tx + 6, ty, 1, 0, 0, 64);
+                }
+            }
+        }
+    } else {
+        if (_title_mask)
+            blitMaskSpan(gfx, cal_x, CAL_Y_TITLE, _title_mask->getFramebuffer(),
+                         70, 0, 70, 7, COL_YELLOW);
+        // Filled weekday header tiles (black labels); weekend tiles red.
+        for (int c = 0; c < 7; ++c){
+            uint16_t bg = (c >= 5) ? COL_TILE_RED_E : COL_HDR_TILE;
+            gfxh::fillRect(gfx, cal_x + c * CAL_CELL_W, CAL_Y_HDR, 9, 7, bg);
+        }
+        if (_hdr_mask){
+            const uint8_t* fb = _hdr_mask->getFramebuffer();
+            const int bw = (70 + 7) / 8;
+            for (int j = 0; j < 7; ++j)
+                for (int i = 0; i < 70; ++i)
+                    if (fb[j * bw + (i >> 3)] & (0x80 >> (i & 7)))
+                        gfxh::px(gfx, cal_x + i, CAL_Y_HDR + j, 0);
+        }
+        // Split calendar: every day cell filled (light / red weekends) with
+        // black 4x7 digits; alternating shades mark weeks.
+        for (int week = 0; week < 6; ++week){
+            const bool odd = (week & 1) != 0;
+            for (int col = 0; col < 7; ++col){
+                int day = week * 7 + col - first + 1;
+                if (day < 1 || day > ndays) continue;
+                const int tx = cal_x + col * CAL_CELL_W;
+                const int ty = CAL_Y_DAYS + week * CAL_ROW_H;
+                const bool red = isRedDay(year, month, day);
+                const bool today = have_local && (day == t.tm_mday);
+                uint16_t bg = red ? (odd ? COL_TILE_RED_O : COL_TILE_RED_E)
+                                  : (odd ? COL_TILE_ODD : COL_TILE_EVEN);
+                if (today) bg = COL_TODAY;
+                gfxh::fillRect(gfx, tx, ty, 9, 7, bg);
+                drawCalDate(gfx, day, tx, ty, 0);
+            }
         }
     }
 
