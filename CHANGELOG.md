@@ -1,5 +1,12 @@
 # Change Log
 
+## 4.2.40
+ - new module «Перекидные часы / Flip Clock» (full-screen split-flap overlay
+   in flipclock.online style): optional seconds (ЧЧ:ММ or ЧЧ:ММ:СС), 12/24h,
+   digit/card/background RGB565 colors, flip animation (~360 ms), compact
+   layout for 64×32; config in `/modules.json` (section `flipclock`), active
+   state and config included in module settings export/import
+
 ## 4.2.39
  - Huidu/FM6373: clamp PCLK to 3.2 MHz on Huidu (4.2 MHz on S3); start LCD_CAM
    before Wi-Fi for all HUB75 drivers; Huidu build uses `flash_mode: dio`
