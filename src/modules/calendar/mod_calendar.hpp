@@ -6,14 +6,14 @@
 #include "display.hpp"
 #include "canvas/Arduino_Canvas_Mono.h"
 
-// Модуль «Календарь»: информационное табло 128×64.
-// Слева — крупные часы, строка даты и погода (OpenWeather из «Сервиса
-// погоды»), нижняя левая область (y>=51) свободна для датчиков MQTT.
-// Справа — календарь месяца с заголовком, днями недели, красными
-// выходными/праздниками, синей рамкой сегодняшнего дня и строкой
-// праздника/дня внизу. По умолчанию вся графика рисуется компактным
-// пиксельным шрифтом 3×5 (см. calendar_font.hpp); в настройках можно
-// выбрать совместимый встроенный U8g2-шрифт для текстовых зон.
+// Модуль «Календарь»: информационное табло 128×64, два режима.
+// 0 — календарь месяца: слева часы, дата и погода (OpenWeather), справа
+//     календарь с праздниками; y>=51 слева свободна под датчики MQTT.
+// 1 — Lunar Clock: часы/дата, крупная фаза Луны (локальный расчёт),
+//     процент освещённости, мини-фазы, восход/закат, длина дня и шкала
+//     светового дня по координатам lat/lon.
+// Текст рисуется компактным пиксельным шрифтом 3×5 (calendar_font.hpp);
+// в режиме календаря можно выбрать совместимый встроенный U8g2-шрифт.
 class CalendarModule : public GenericModule, public Task {
     bool _use24h{true};
     bool _blink_colon{true};
@@ -22,6 +22,9 @@ class CalendarModule : public GenericModule, public Task {
     int16_t _date_pos_x{0};
     int16_t _date_pos_y{25};
     uint8_t _text_font{255};   // 255 = built-in pixel 3x5, else index in fonts[]
+    uint8_t _mode{0};          // 0 = month calendar, 1 = Lunar Clock
+    float _lat{55.75f};        // observer latitude for sun times
+    float _lon{37.62f};        // observer longitude (east positive)
 
     std::mutex _mtx;
     overlay_cb_t _cb{};

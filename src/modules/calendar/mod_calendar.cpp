@@ -22,12 +22,20 @@ static constexpr const char* T_cal_text   = "holiday_text";
 static constexpr const char* T_cal_dpx    = "date_pos_x";
 static constexpr const char* T_cal_dpy    = "date_pos_y";
 static constexpr const char* T_cal_font   = "text_font";
+static constexpr const char* T_cal_mode   = "mode";
+static constexpr const char* T_cal_lat    = "lat";
+static constexpr const char* T_cal_lon    = "lon";
 
 static constexpr uint16_t COL_WHITE = 0xFFFF;
 static constexpr uint16_t COL_SOFT  = 0xADB9; // light blue-gray text/lines
 static constexpr uint16_t COL_RED   = 0xF800;
 static constexpr uint16_t COL_BLUE  = 0x04FF; // today outline / rain drops
 static constexpr uint16_t COL_YELLOW= 0xFFE0;
+static constexpr uint16_t COL_ORANGE= 0xFC60;
+static constexpr uint16_t COL_MOON_DARK = 0x1127;
+static constexpr uint16_t COL_MOON_BLUE = 0x6D1D;
+static constexpr uint16_t COL_MOON_LIGHT= 0xBEFF;
+static constexpr double CAL_PI = 3.14159265358979323846;
 
 // Layout on 128x64 (matches the 176x88 reference scaled by 8/11):
 // left panel x=0..52, solid divider x=53, right panel x=54..127.
@@ -210,6 +218,25 @@ static int drawText(LedFB_GFX* g, int x, int y, const char* s, uint16_t color,
 // ---------------------------------------------------------------------------
 // Drawing helpers
 // ---------------------------------------------------------------------------
+// 3x5 pixel font stretched vertically 2x (3x10), e.g. day length "6ч 42м".
+static void drawTextTall(LedFB_GFX* g, int x, int y, const char* s, uint16_t color){
+    int cx = x;
+    const char* p = s;
+    uint32_t cp;
+    while (p && *p){
+        p = nextCodepoint(p, cp);
+        if (cp == ' '){ cx += 2; continue; }
+        uint32_t bits = glyphForCp(cp);
+        int w = glyphWidth(bits);
+        for (int r = 0; r < 5; ++r){
+            uint32_t row = (bits >> (r * 5)) & 0x1Fu;
+            for (int c = 0; c < w; ++c)
+                if (row & (1u << c)) gfxh::fillRect(g, cx + c, y + r * 2, 1, 2, color);
+        }
+        cx += w + 1;
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Built-in U8g2 font helpers (optional text font)
 // ---------------------------------------------------------------------------
@@ -514,14 +541,201 @@ static void drawWeather(LedFB_GFX* g, bool valid, int id, bool night,
         gfxh::px(g, 38, 45, COL_BLUE); gfxh::px(g, 39, 45, COL_BLUE);
         gfxh::px(g, 38, 46, COL_BLUE);
         drawTempSmall(g, 42, (int)lroundf(tmin), COL_BLUE);
-    } else {
-        // placeholder "--°"
-        gfxh::fillRect(g, 21, 40, 3, 2, COL_WHITE);
-        gfxh::fillRect(g, 27, 40, 3, 2, COL_WHITE);
-        gfxh::px(g, 33, 38, COL_WHITE); gfxh::px(g, 34, 38, COL_WHITE); gfxh::px(g, 35, 38, COL_WHITE);
-        gfxh::px(g, 33, 39, COL_WHITE);                               gfxh::px(g, 35, 39, COL_WHITE);
-        gfxh::px(g, 33, 40, COL_WHITE); gfxh::px(g, 34, 40, COL_WHITE); gfxh::px(g, 35, 40, COL_WHITE);
     }
+}
+
+
+// ---------------------------------------------------------------------------
+// Lunar Clock variant (mode 1)
+// ---------------------------------------------------------------------------
+
+struct AstroData {
+    float phase;       // lunar phase 0=new, 0.25=waxing quarter, 0.5=full, 0.75=waning quarter
+    int illum;          // illuminated disk, percent
+    int sunrise;        // local minutes since midnight
+    int sunset;
+    int dayLen;         // minutes
+    bool hasSun;
+    bool polarDay;
+};
+
+static AstroData computeAstro(time_t now, const struct tm& t, float lat, float lon){
+    AstroData a{};
+    const float TAU_LUNAR = 2.0 * CAL_PI;
+    float ph = fmodf(((double)now - 947182440.0) / (29.530588853 * 86400.0), 1.0);
+    if (ph < 0.0) ph += 1.0;
+    a.phase = ph;
+    a.illum = (int)lroundf((1.0 - cosf(TAU_LUNAR * ph)) * 50.0);
+
+    // local timezone offset in minutes (works for the current date/DST)
+    struct tm gt;
+    gmtime_r(&now, &gt);
+    int tz = (t.tm_hour * 60 + t.tm_min) - (gt.tm_hour * 60 + gt.tm_min);
+    int dd = t.tm_yday - gt.tm_yday;
+    if (dd > 180) dd -= 365;
+    else if (dd < -180) dd += 365;
+    tz += dd * 1440;
+
+    const float latR = (double)lat * CAL_PI / 180.0;
+    const float g = TAU_LUNAR * (double)t.tm_yday / 365.0;
+    const float eq = 229.18 * (0.000075 + 0.001868 * cosf(g) - 0.032077 * sinf(g)
+                                - 0.014615 * cosf(2 * g) - 0.040849 * sinf(2 * g));
+    const float dec = 0.006918 - 0.399912 * cosf(g) + 0.070257 * sinf(g)
+                       - 0.006758 * cosf(2 * g) + 0.000907 * sinf(2 * g)
+                       - 0.002697 * cosf(3 * g) + 0.00148 * sinf(3 * g);
+    const float cosha = (cosf(90.833 * CAL_PI / 180.0) - sinf(latR) * sinf(dec)) /
+                         (cosf(latR) * cosf(dec));
+    if (cosha >= 1.0f || cosha <= -1.0f){
+        a.polarDay = (cosha <= -1.0f);
+        a.dayLen = a.polarDay ? 1440 : 0;
+        return a; // hasSun = false
+    }
+    const float ha = acosf(cosha) * 180.0 / CAL_PI;
+    float sr = 720.0 - 4.0 * ((double)lon + ha) - eq + tz;
+    float ss = 720.0 - 4.0 * ((double)lon - ha) - eq + tz;
+    while (sr < 0.0) sr += 1440.0;
+    while (sr >= 1440.0) sr -= 1440.0;
+    while (ss < 0.0) ss += 1440.0;
+    while (ss >= 1440.0) ss -= 1440.0;
+    a.sunrise = (int)lroundf(sr) % 1440;
+    a.sunset = (int)lroundf(ss) % 1440;
+    a.dayLen = (int)lroundf(8.0 * ha);
+    if (a.dayLen > 1440) a.dayLen = 1440;
+    a.hasSun = true;
+    a.polarDay = a.dayLen >= 1439;
+    return a;
+}
+
+// Pixel moon: phase terminator as a half-ellipse, left or right illuminated.
+static void drawMoonShape(LedFB_GFX* g, int cx, int cy, int r,
+                          bool leftLit, float k, bool big){
+    for (int dy = -r; dy <= r; ++dy){
+        for (int dx = -r; dx <= r; ++dx){
+            int d2 = dx * dx + dy * dy;
+            if (d2 > r * r) continue;
+            float yy = sqrtf((double)(r * r - dy * dy)) / (double)r;
+            float nx = (double)dx / (double)r;
+            bool lit = leftLit ? (nx <= k * yy) : (nx >= -k * yy);
+            uint16_t c = lit
+                ? ((big && d2 > (r - 2) * (r - 2)) ? COL_WHITE : COL_MOON_LIGHT)
+                : COL_MOON_DARK;
+            gfxh::px(g, cx + dx, cy + dy, c);
+        }
+    }
+}
+
+static void drawTallTime(LedFB_GFX* g, int x, int y, int hh, int mm, uint16_t c){
+    drawTallDigit(g, (uint8_t)(hh / 10), x, y, c);
+    drawTallDigit(g, (uint8_t)(hh % 10), x + 5, y, c);
+    gfxh::fillRect(g, x + 10, y + 2, 2, 2, c);
+    gfxh::fillRect(g, x + 10, y + 5, 2, 2, c);
+    drawTallDigit(g, (uint8_t)(mm / 10), x + 13, y, c);
+    drawTallDigit(g, (uint8_t)(mm % 10), x + 18, y, c);
+}
+
+static void drawLunarScreen(LedFB_GFX* g, const struct tm& t, time_t now_t,
+                            uint32_t nowms, bool use24h, bool blink,
+                            float lat, float lon){
+    AstroData a = computeAstro(now_t, t, lat, lon);
+
+    // ---- top-left: big clock + date with year ----
+    int hh = t.tm_hour;
+    if (!use24h){
+        hh %= 12;
+        if (hh == 0) hh = 12;
+    }
+    const uint8_t dig[4] = {
+        (uint8_t)(hh / 10), (uint8_t)(hh % 10),
+        (uint8_t)(t.tm_min / 10), (uint8_t)(t.tm_min % 10)
+    };
+    static const int16_t bx[4] = {5, 17, 33, 45};
+    for (int i = 0; i < 4; ++i) drawClockDigit(g, dig[i], bx[i], 4, COL_WHITE);
+    if (!blink || ((nowms / 500U) & 1U) == 0){
+        gfxh::fillRect(g, 29, 8, 3, 3, COL_WHITE);
+        gfxh::fillRect(g, 29, 15, 3, 3, COL_WHITE);
+    }
+
+    char pre[8], rest[28];
+    snprintf(pre, sizeof(pre), "%s,", kWdShortRu[(t.tm_wday + 7) % 7]);
+    snprintf(rest, sizeof(rest), "%d %s %d", t.tm_mday,
+             kMonthShortRu[(t.tm_mon + 12) % 12], t.tm_year + 1900);
+    int pw = textWidth(pre), fw = pw + 2 + textWidth(rest);
+    int dx = (59 - fw) / 2;
+    drawText(g, dx, 26, pre, COL_BLUE);
+    drawText(g, dx + pw + 2, 26, rest, COL_WHITE);
+
+    // ---- big moon disk (center 74,17, R=12) ----
+    float illumF = (1.0 - cosf(2.0 * CAL_PI * a.phase)) * 0.5;
+    drawMoonShape(g, 74, 17, 12, a.phase >= 0.5, 2.0 * illumF - 1.0, true);
+
+    // ---- phase name + illumination ----
+    static const char* const kPhase[8] = {
+        "Новолуние", "Молодая", "1 четверть", "Растущая",
+        "Полнолуние", "Убывающая", "3 четверть", "Старая"
+    };
+    int pidx = ((int)floorf(a.phase * 8.0 + 0.5)) & 7;
+    const char* pn = kPhase[pidx];
+    drawText(g, 88 + (40 - textWidth(pn)) / 2, 4, pn, COL_WHITE);
+    char pct[24];
+    snprintf(pct, sizeof(pct), "Луна %d%%", a.illum);
+    drawText(g, 88 + (40 - textWidth(pct)) / 2, 11, pct, COL_MOON_LIGHT);
+
+    // ---- 5 mini phase icons, current illumination highlighted ----
+    static const uint8_t kMiniPct[5] = {15, 35, 60, 85, 100};
+    int best = (a.illum * 4 + 50) / 100;
+    for (int i = 0; i < 5; ++i){
+        int cx = 91 + i * 8, cy = 25;
+        if (i == best) roundRectOutline(g, cx - 4, cy - 4, 9, 9, 2, COL_BLUE);
+        drawMoonShape(g, cx, cy, 3, true, kMiniPct[i] * 0.02f - 1.0f, false);
+    }
+
+    // ---- separators ----
+    gfxh::vline(g, 59, 2, 33, COL_SOFT);
+    gfxh::hline(g, 3, 35, 122, COL_SOFT);
+    gfxh::hline(g, 3, 59, 122, COL_SOFT);
+    gfxh::vline(g, 40, 36, 23, COL_SOFT);
+    gfxh::vline(g, 92, 36, 23, COL_SOFT);
+
+    // ---- bottom left: sunrise ----
+    drawBigSun(g, 7, 46, COL_YELLOW);
+    gfxh::hline(g, 2, 49, 11, COL_YELLOW);
+    drawText(g, 15, 38, "Восход", COL_WHITE);
+    if (a.hasSun)
+        drawTallTime(g, 16, 44, a.sunrise / 60, a.sunrise % 60, COL_WHITE);
+
+    // ---- bottom middle: day length + sun + bar ----
+    drawBigSun(g, 48, 46, COL_YELLOW);
+    const char* lbl = "Длина дня";
+    int lblw = textWidth(lbl);
+    drawText(g, 55 + (36 - lblw) / 2, 38, lbl, COL_WHITE);
+    char dl[16];
+    snprintf(dl, sizeof(dl), "%dч %02dм", a.dayLen / 60, a.dayLen % 60);
+    drawTextTall(g, 66 - textWidth(dl) / 2, 44, dl, COL_YELLOW);
+    // 24h day/night bar (x=42..89, 48 px), ticks at sunrise/sunset
+    const int barX = 42, barW = 48, barY = 54;
+    for (int i = 0; i < barW; ++i){
+        int m = (i * 1440) / barW;
+        bool day;
+        if (!a.hasSun) day = a.polarDay;
+        else if (a.sunrise <= a.sunset) day = (m >= a.sunrise && m < a.sunset);
+        else day = (m >= a.sunrise || m < a.sunset);
+        gfxh::fillRect(g, barX + i, barY, 1, 3, day ? COL_YELLOW : COL_BLUE);
+    }
+    if (a.hasSun){
+        int sx = barX + a.sunrise * (barW - 1) / 1440;
+        int ex = barX + a.sunset * (barW - 1) / 1440;
+        if (sx < barX) sx = barX; if (sx >= barX + barW) sx = barX + barW - 1;
+        if (ex < barX) ex = barX; if (ex >= barX + barW) ex = barX + barW - 1;
+        gfxh::vline(g, sx, barY, 3, COL_WHITE);
+        gfxh::vline(g, ex, barY, 3, COL_WHITE);
+    }
+
+    // ---- bottom right: sunset ----
+    drawBigSun(g, 98, 46, COL_ORANGE);
+    gfxh::hline(g, 93, 49, 11, COL_ORANGE);
+    drawText(g, 106, 38, "Закат", COL_WHITE);
+    if (a.hasSun)
+        drawTallTime(g, 104, 44, a.sunset / 60, a.sunset % 60, COL_WHITE);
 }
 
 } // namespace
@@ -579,6 +793,17 @@ void CalendarModule::load_cfg(JsonVariantConst cfg){
         int tf = cfg[T_cal_font] | (int)_text_font;
         if (tf != FONT_PIXEL && tf != 0 && tf != 5) tf = FONT_PIXEL;
         _text_font = (uint8_t)tf;
+        int md = cfg[T_cal_mode] | (int)_mode;
+        if (md < 0 || md > 1) md = 0;
+        _mode = (uint8_t)md;
+        float la = cfg[T_cal_lat] | _lat;
+        if (la < -90.0f) la = -90.0f;
+        if (la > 90.0f) la = 90.0f;
+        _lat = la;
+        float lo = cfg[T_cal_lon] | _lon;
+        if (lo < -180.0f) lo = -180.0f;
+        if (lo > 180.0f) lo = 180.0f;
+        _lon = lo;
         if (old_auto != _holiday_auto && !_holiday_auto){
             _fetched_holiday = "";
             _fetched_day = -1;
@@ -595,6 +820,9 @@ void CalendarModule::generate_cfg(JsonVariant cfg) const{
     cfg[T_cal_dpx] = _date_pos_x;
     cfg[T_cal_dpy] = _date_pos_y;
     cfg[T_cal_font] = (int)_text_font;
+    cfg[T_cal_mode] = _mode;
+    cfg[T_cal_lat] = _lat;
+    cfg[T_cal_lon] = _lon;
 }
 
 String CalendarModule::_fetch_holiday(const struct tm& t){
@@ -653,18 +881,6 @@ bool CalendarModule::_fetch_weather(){
     JsonObject wc = profiles[(lp >= 0 && lp < (int)profiles.size()) ? lp : 0]["cfg"].as<JsonObject>();
     uint32_t city = wc["cityid"] | 0u;
     const char* apikey = wc["apikey"] | "";
-    if (!city || !apikey || !*apikey){
-        for (JsonVariant p : profiles){
-            JsonObject c = p["cfg"].as<JsonObject>();
-            uint32_t cid = c["cityid"] | 0u;
-            const char* key = c["apikey"] | "";
-            if (cid && key && *key){
-                city = cid;
-                apikey = key;
-                break;
-            }
-        }
-    }
     if (!city || !apikey || !*apikey) return false;
 
     String url;
@@ -779,6 +995,10 @@ void CalendarModule::_draw(LedFB_GFX* gfx){
     const bool have_local = (now_t >= 1700000000);
 
     gfx->fillScreen(0);
+    if (_mode == 1){
+        drawLunarScreen(gfx, t, now_t, nowms, _use24h, _blink_colon, _lat, _lon);
+        return;
+    }
     if (_text_font != FONT_PIXEL) ensureTextMask(_txt_mask);
 
     // ---- left: big clock (5x7 glyphs, 17 px tall) ----

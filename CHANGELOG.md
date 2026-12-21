@@ -1,5 +1,18 @@
 # Change Log
 
+## 4.2.53
+ - Calendar module: new `Lunar Clock` mode (`mode=1`) alongside the month
+   calendar (`mode=0`):
+   - big HH:MM clock and date with year; large pixel moon disk with phase
+     terminator and blue shading; phase name + illumination percent; 5 mini
+     phase icons with current highlighted;
+   - bottom row: sunrise icon/time, day length (large yellow `6ч 42м`) with
+     sun icon and 24h day/night bar (sunrise/sunset ticks), sunset icon/time;
+   - local astronomy: moon phase/illumination from synodic month, NOAA
+     sunrise/sunset/day length from `lat`/`lon` (defaults Moscow 55.75/37.62),
+     timezone derived from local vs UTC time;
+   - mode and coordinate controls in WebUI; calendar mode unchanged.
+
 ## 4.2.52
  - Calendar weather: red up / blue down arrows redrawn as proper 4x4 stepped
    pixel triangles (matching the reference shape) at x=37..40, aligned to
