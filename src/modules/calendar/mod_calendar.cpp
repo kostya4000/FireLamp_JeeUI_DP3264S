@@ -17,17 +17,20 @@ static constexpr const char* T_cal_24h        = "use24h";
 static constexpr const char* T_cal_blink      = "blink_colon";
 static constexpr const char* T_cal_auto       = "holiday_auto";
 static constexpr const char* T_cal_text       = "holiday_text";
+static constexpr const char* T_cal_swap       = "swap_sides";
+static constexpr const char* T_cal_date_x     = "date_x";
+static constexpr const char* T_cal_date_y     = "date_y";
 
 static constexpr uint32_t CAL_ANIM_MS = 360;
 static constexpr uint16_t COL_WHITE   = 0xFFFF;
 static constexpr uint16_t COL_RED     = 0xF800;
 static constexpr uint16_t COL_GREEN   = 0x07E0;
 static constexpr uint16_t COL_YELLOW  = 0xFFE0;
-static constexpr uint16_t COL_CARD    = 0x2104;
+static constexpr uint16_t COL_CARD_LINE = 0x2945; // card border/hinge
+static constexpr uint16_t COL_GRID      = 0x2945; // dim table lines
 
-// Calendar screen layout for 128x64:
-// left clock area x=0..57 (58 px), right calendar x=58..127 (70 px),
-// bottom holiday/day line y=56..63 (8 px).
+// Calendar screen layout for 128x64 (swap_sides flips left/right blocks):
+// clock block 58 px wide, calendar block 70 px wide, bottom line 8 px high.
 static constexpr int CAL_X = 58;
 static constexpr int CAL_Y_TITLE = 0;
 static constexpr int CAL_Y_HDR = 7;
@@ -35,11 +38,6 @@ static constexpr int CAL_Y_DAYS = 14;
 static constexpr int CAL_CELL_W = 10;
 static constexpr int CAL_ROW_H = 7;
 static constexpr int CAL_BOTTOM_Y = 56;
-static constexpr uint16_t COL_TILE_EVEN  = 0x2104; // dark gray tile
-static constexpr uint16_t COL_TILE_ODD   = 0x1082; // darker tile for alternate weeks
-static constexpr uint16_t COL_TILE_RED_E = 0x3000; // dark red weekend tile
-static constexpr uint16_t COL_TILE_RED_O = 0x2000;
-static constexpr uint16_t COL_HDR_TILE   = 0x2945; // weekday header tile
 
 // Red days (weekends + holidays/transfers) from calend.ru/work for 2026/2027.
 // Bit (day-1) is set for days marked red (col5) in the site's production
@@ -204,6 +202,15 @@ void CalendarModule::load_cfg(JsonVariantConst cfg){
         _holiday_auto = cfg[T_cal_auto] | _holiday_auto;
         if (cfg[T_cal_text].is<const char*>())
             _holiday_manual = cfg[T_cal_text].as<const char*>();
+        _swap_sides = cfg[T_cal_swap] | _swap_sides;
+        int dx = cfg[T_cal_date_x] | (int)_date_x;
+        if (dx < -128) dx = -128;
+        if (dx > 128) dx = 128;
+        _date_x = (int16_t)dx;
+        int dy = cfg[T_cal_date_y] | (int)_date_y;
+        if (dy < -16) dy = -16;
+        if (dy > 64) dy = 64;
+        _date_y = (int16_t)dy;
         _reset = true;
         if (old_auto != _holiday_auto && !_holiday_auto){
             _fetched_holiday = "";
@@ -219,6 +226,9 @@ void CalendarModule::generate_cfg(JsonVariant cfg) const{
     cfg[T_cal_blink] = _blink_colon;
     cfg[T_cal_auto] = _holiday_auto;
     cfg[T_cal_text] = _holiday_manual;
+    cfg[T_cal_swap] = _swap_sides;
+    cfg[T_cal_date_x] = _date_x;
+    cfg[T_cal_date_y] = _date_y;
 }
 
 String CalendarModule::_fetch_holiday(const struct tm& t){
@@ -326,6 +336,8 @@ void CalendarModule::_draw(LedFB_GFX* gfx){
     const bool ru = (lng && strcmp(lng, "ru") == 0);
     const int W = gfx->width();
     const int H = gfx->height();
+    const int clock_x = _swap_sides ? 70 : 0;
+    const int cal_x = _swap_sides ? 0 : CAL_X;
 
     gfx->fillScreen(0);
 
@@ -371,7 +383,7 @@ void CalendarModule::_draw(LedFB_GFX* gfx){
         _hdr_key = hdr_key;
     }
 
-    // ---- left clock ----
+    // ---- clock block (left or right depending on swap_sides) ----
     int hh = t.tm_hour;
     if (!_use24h){
         hh %= 12;
@@ -384,8 +396,9 @@ void CalendarModule::_draw(LedFB_GFX* gfx){
     const bool colon_on = (!_blink_colon || ((nowms / 500U) & 1U) == 0);
 
     if (_clock_type == 0){
-        // Mini Flip Clock in left 58x56 area: cards 12x28, digits 2x (10x14).
-        static const int16_t cardX[4] = {0, 13, 33, 46};
+        // Flip Clock stacked like the digital style: HH cards in the top row,
+        // MM cards in the bottom row, digits 3x (15x21) on black cards with a
+        // dim border so white digits always contrast with the background.
         if (_reset){
             memcpy(_fc_cur, dig, 4);
             memcpy(_fc_from, dig, 4);
@@ -410,53 +423,48 @@ void CalendarModule::_draw(LedFB_GFX* gfx){
             if (el >= CAL_ANIM_MS) _anim = false;
             else phase = (float)el / (float)CAL_ANIM_MS;
         }
-        const int cy = 14, ch = 28, cw = 12, split = 28, sc = 2, dy = 21;
         for (int i = 0; i < 4; ++i){
-            const int cx = cardX[i];
-            flipdraw::fillRoundRect(gfx, cx, cy, cw, ch, 1, COL_CARD);
-            const int dx = cx + 1;
+            const int cx = clock_x + ((i & 1) ? 30 : 4);
+            const int cy = (i < 2) ? 0 : 32;
+            const int dx = cx + 4;
+            const int dy = cy + 1;
+            flipdraw::fillRoundRect(gfx, cx, cy, 24, 24, 2, COL_CARD_LINE);
+            flipdraw::fillRoundRect(gfx, cx + 1, cy + 1, 22, 22, 1, 0);
             if (_anim && _fc_from[i] != _fc_cur[i])
-                flipdraw::drawFlippingDigit(gfx, _fc_from[i], _fc_cur[i], dx, dy, sc,
-                                            COL_WHITE, cy, ch, split, phase);
+                flipdraw::drawFlippingDigit(gfx, _fc_from[i], _fc_cur[i], dx, dy, 3,
+                                            COL_WHITE, cy, 24, cy + 12, phase);
             else
-                flipdraw::drawDigitPart(gfx, _fc_cur[i], dx, dy, sc, COL_WHITE, 0, 64);
-            gfxh::hline(gfx, cx, split, cw, 0);
+                flipdraw::drawDigitPart(gfx, _fc_cur[i], dx, dy, 3, COL_WHITE, 0, 64);
+            gfxh::hline(gfx, cx + 1, cy + 12, 22, COL_CARD_LINE);
         }
         if (colon_on){
-            gfxh::fillRect(gfx, 28, 23, 3, 3, COL_WHITE);
-            gfxh::fillRect(gfx, 28, 30, 3, 3, COL_WHITE);
+            gfxh::fillRect(gfx, clock_x + 28, 25, 2, 2, COL_WHITE);
+            gfxh::fillRect(gfx, clock_x + 28, 29, 2, 2, COL_WHITE);
         }
     } else if (_clock_type == 1){
         // Digital clock: HH on top, MM below, 5x7 digits scaled 3x.
         _reset = false;
         const int sc = 3;
-        const int x0 = 12, x1 = 31;
+        const int x0 = clock_x + 12, x1 = clock_x + 31;
         flipdraw::drawDigitPart(gfx, dig[0], x0, 4, sc, COL_WHITE, 0, 56);
         flipdraw::drawDigitPart(gfx, dig[1], x1, 4, sc, COL_WHITE, 0, 56);
         flipdraw::drawDigitPart(gfx, dig[2], x0, 30, sc, COL_WHITE, 0, 56);
         flipdraw::drawDigitPart(gfx, dig[3], x1, 30, sc, COL_WHITE, 0, 56);
         if (colon_on){
-            gfxh::fillRect(gfx, 28, 25, 2, 2, COL_YELLOW);
-            gfxh::fillRect(gfx, 28, 28, 2, 2, COL_YELLOW);
+            gfxh::fillRect(gfx, clock_x + 28, 25, 2, 2, COL_YELLOW);
+            gfxh::fillRect(gfx, clock_x + 28, 28, 2, 2, COL_YELLOW);
         }
     } else {
-        // Mini Tetris clock: 2x horizontal, 3x vertical scale, drawn from the
-        // very top of the left area (cubes appear at y=0 and fall down to the
-        // fully visible digits). Calendar covers x>=58 afterwards.
+        // Mini Tetris clock: 2x3 scale, cubes enter from the very top.
         _reset = false;
         TetrisClock::update(_tet_state, t, nowms, 5);
-        TetrisClock::draw_gfx(gfx, _tet_state, t, -36, 4, 2, 3);
+        TetrisClock::draw_gfx(gfx, _tet_state, t, _swap_sides ? 33 : -36, 4, 2, 3);
     }
 
-    // ---- calendar (right side, x=58..127) ----
+    // ---- calendar block (right or left depending on swap_sides) ----
     if (_title_mask)
-        blitMaskSpan(gfx, CAL_X, CAL_Y_TITLE, _title_mask->getFramebuffer(),
+        blitMaskSpan(gfx, cal_x, CAL_Y_TITLE, _title_mask->getFramebuffer(),
                      70, 0, 70, 7, COL_YELLOW);
-    // Weekday header tiles (9x7 with 1 px black gap between columns).
-    for (int c = 0; c < 7; ++c){
-        uint16_t bg = (c >= 5) ? COL_TILE_RED_E : COL_HDR_TILE;
-        gfxh::fillRect(gfx, CAL_X + c * CAL_CELL_W, CAL_Y_HDR, 9, 7, bg);
-    }
     if (_hdr_mask){
         const uint8_t* fb = _hdr_mask->getFramebuffer();
         const int bw = (70 + 7) / 8;
@@ -464,34 +472,34 @@ void CalendarModule::_draw(LedFB_GFX* gfx){
             for (int i = 0; i < 70; ++i)
                 if (fb[j * bw + (i >> 3)] & (0x80 >> (i & 7))){
                     int col = i / CAL_CELL_W;
-                    gfxh::px(gfx, CAL_X + i, CAL_Y_HDR + j,
+                    gfxh::px(gfx, cal_x + i, CAL_Y_HDR + j,
                              (col >= 5) ? COL_RED : COL_WHITE);
                 }
     }
 
-    // Calendar table: 7 columns x 6 weeks as 9x7 tiles with 1 px gaps and
-    // alternating row backgrounds; no noisy grid lines over the digits.
+    // Table: black cells with dim 1px grid lines; digits are drawn on top so
+    // white/red numerals stay high-contrast and readable.
+    for (int c = 0; c < 7; ++c)
+        gfxh::vline(gfx, cal_x + c * CAL_CELL_W, CAL_Y_DAYS, 43, COL_GRID);
+    for (int w = 0; w <= 6; ++w)
+        gfxh::hline(gfx, cal_x, CAL_Y_DAYS + w * CAL_ROW_H, 70, COL_GRID);
+
     const int first = weekdayMon(year, month, 1);
     const int ndays = daysInMonth(year, month);
     const bool have_local = (now_t >= 1700000000);
     for (int week = 0; week < 6; ++week){
-        const bool odd = (week & 1) != 0;
         for (int col = 0; col < 7; ++col){
             int day = week * 7 + col - first + 1;
             if (day < 1 || day > ndays) continue;
-            const int tx = CAL_X + col * CAL_CELL_W;
-            const int ty = CAL_Y_DAYS + week * CAL_ROW_H;
+            const int lineX = cal_x + col * CAL_CELL_W;
+            const int lineY = CAL_Y_DAYS + week * CAL_ROW_H;
+            const int tx = lineX + 1;
+            const int ty = lineY;
             const bool red = isRedDay(year, month, day);
             const bool today = have_local && (day == t.tm_mday);
-            uint16_t bg = red ? (odd ? COL_TILE_RED_O : COL_TILE_RED_E)
-                              : (odd ? COL_TILE_ODD : COL_TILE_EVEN);
-            uint16_t color = red ? COL_RED : COL_WHITE;
-            if (today){
-                bg = red ? COL_RED : COL_GREEN;
-                color = 0;
-            }
-            gfxh::fillRect(gfx, tx, ty, 9, 7, bg);
-            drawCalDate(gfx, day, tx, ty, color);
+            if (today)
+                gfxh::fillRect(gfx, tx, ty, 9, 7, red ? COL_RED : COL_GREEN);
+            drawCalDate(gfx, day, tx, ty, today ? 0 : (red ? COL_RED : COL_WHITE));
         }
     }
 
@@ -520,14 +528,14 @@ void CalendarModule::_draw(LedFB_GFX* gfx){
         if (_hol_mask){
             const uint8_t* fb = _hol_mask->getFramebuffer();
             if (_hol_px <= 124){
-                int startX = (128 - _hol_px) / 2;
-                blitMaskSpan(gfx, startX, CAL_BOTTOM_Y, fb, _hol_mask_w, 2,
+                int startX = (128 - _hol_px) / 2 + _date_x;
+                blitMaskSpan(gfx, startX, _date_y, fb, _hol_mask_w, 2,
                              _hol_px, 8, COL_YELLOW);
             } else {
                 // Ticker enters from the right edge and moves left.
                 int total = 128 + _hol_px + 16;
                 int off = (int)((nowms * 20UL / 1000UL) % (uint32_t)total);
-                blitMaskSpan(gfx, 0, CAL_BOTTOM_Y, fb, _hol_mask_w,
+                blitMaskSpan(gfx, _date_x, _date_y, fb, _hol_mask_w,
                              2 + off - 128, 128, 8, COL_YELLOW);
             }
         }

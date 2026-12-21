@@ -1,5 +1,18 @@
 # Change Log
 
+## 4.2.46
+ - Calendar module visibility and layout fixes:
+   - high-contrast rendering everywhere: black backgrounds for flip cards and
+     calendar cells, white/red digits on top (fixes invisible digits/weekdays
+     caused by bright tile/card backgrounds); today cell keeps green/red fill
+     with black digits
+   - flip clock in calendar now stacked like the digital style: HH cards top
+     row, MM cards bottom row, 24×24 black cards with thin border/hinge,
+     3× digits (15×21) and flip animation
+   - new `swap_sides` option: calendar left, clock right
+   - new date/holiday line position controls `date_x` / `date_y`
+   - calendar grid: dim lines under 4×7 digits, no filled tiles
+
 ## 4.2.45
  - Calendar visual redesign for readability:
    - month grid uses 4×7 digits (one row taller than before) inside 9×7 tiles

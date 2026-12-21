@@ -18,6 +18,9 @@ class CalendarModule : public GenericModule, public Task {
     bool _blink_colon{true};
     bool _holiday_auto{true};
     String _holiday_manual;
+    bool _swap_sides{false};     // calendar left, clock right
+    int16_t _date_x{0};          // bottom date/holiday line position
+    int16_t _date_y{56};
 
     std::mutex _mtx;
     overlay_cb_t _cb{};
