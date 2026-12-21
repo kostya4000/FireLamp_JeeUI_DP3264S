@@ -1,5 +1,19 @@
 # Change Log
 
+## 4.2.49
+ - Calendar module redesigned as an information dashboard (calendar + clock +
+   weather), matching the reference pixel board:
+   - left panel: large 2x3 HH:MM clock, localised date line, OpenWeather
+     current temperature + daily high/low arrows (from the Weather service
+     `/weather.json` profile); bottom-left y>=50 stays free for MQTT sensors;
+   - right panel: month/year title with decorative chevrons, localised
+     weekday header, 5x7 day digits (weekends/holidays red, today outlined in
+     blue), holiday ticker at the bottom;
+   - removed obsolete `clock_type`, `swap_sides`, `full_calendar` options;
+     date line is configured by `date_pos_x` / `date_pos_y` (defaults 0/23);
+   - weather snapshot refreshes about every 15 min, RSS holiday daily, keeping
+     the last good weather on transient HTTP errors.
+
 ## 4.2.48
  - Calendar module: new full-screen calendar mode (`full_calendar`, default on):
    calendar uses the whole 128 px width with 7 x 18 px columns and standard
