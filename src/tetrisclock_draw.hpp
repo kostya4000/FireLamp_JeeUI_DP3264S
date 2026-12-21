@@ -22,10 +22,10 @@ void update(State& st, const struct tm& t, uint32_t now_ms, uint8_t speed);
 // Отрисовать часы на LedFB_GFX (оверлей модуля).
 // off_x/off_y — смещение, scale == 0 — авто-масштаб под размер экрана.
 void draw_gfx(LedFB_GFX* gfx, const State& st, const struct tm& t,
-              int16_t off_x = 0, int16_t off_y = 0, uint8_t scale = 0);
+              int16_t off_x = 0, int16_t off_y = 0, uint8_t scale = 0, uint8_t scale_y = 0);
 
 // Отрисовать часы непосредственно в CRGB-канвас эффекта.
 void draw_fb(LedFB<CRGB>* fb, const State& st, const struct tm& t,
-             int16_t off_x = 0, int16_t off_y = 0, uint8_t scale = 0);
+             int16_t off_x = 0, int16_t off_y = 0, uint8_t scale = 0, uint8_t scale_y = 0);
 
 } // namespace TetrisClock

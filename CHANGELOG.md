@@ -1,5 +1,18 @@
 # Change Log
 
+## 4.2.44
+ - Calendar module fixes:
+   - flip clock digits: glyph table moved from inline header variable to
+     `src/flipclock_draw.cpp` (fixes missing digits in calendar/flip clock);
+     mini flip digits drawn without restrictive clip
+   - Tetris clock: `TetrisClock::draw_gfx/draw_fb` support separate vertical
+     scale (`scale_y`); calendar uses 2×3 scaled mini clock drawn from the
+     very top (cubes start at y=0, digits fully visible)
+   - calendar grid/table: added visible 1px lines (`0x8410`) around 7×6 cells,
+     dates switched to compact 4×6 digits inside 9×6 interior, today highlight
+     fits inside cell
+   - bottom holiday ticker now enters from the right edge and scrolls left
+
 ## 4.2.43
  - new module «Календарь на месяц с часами» (`calendar`): 128×64 screen with
    clock on the left (selectable: mini Flip Clock with flip animation,

@@ -60,15 +60,17 @@ static const uint8_t TP_SIZE[10] = {
     sizeof(TP_8)/sizeof(TP_8[0]), sizeof(TP_9)/sizeof(TP_9[0])
 };
 
+struct DrawCtx { int sx, sy; };
+
 template <typename Plot>
-static inline void tpx(Plot& plot, int sc, int gx, int gy, int x, int y, uint16_t c, int W, int H){
+static inline void tpx(Plot& plot, const DrawCtx& cs, int gx, int gy, int x, int y, uint16_t c, int W, int H){
     if (x < 0 || y < 0) return;
-    int sx = gx + x * sc;
-    int sy = gy + (y - 8) * sc;
-    for (int dy = 0; dy < sc; ++dy) {
+    int sx = gx + x * cs.sx;
+    int sy = gy + (y - 8) * cs.sy;
+    for (int dy = 0; dy < cs.sy; ++dy) {
         int py = sy + dy;
         if (py < 0 || py >= H) continue;
-        for (int dx = 0; dx < sc; ++dx) {
+        for (int dx = 0; dx < cs.sx; ++dx) {
             int px = sx + dx;
             if (px >= 0 && px < W)
                 plot(px, py, c);
@@ -77,55 +79,58 @@ static inline void tpx(Plot& plot, int sc, int gx, int gy, int x, int y, uint16_
 }
 
 template <typename Plot>
-static void tshape(Plot& plot, int sc, int gx, int gy, int type, uint16_t c, int x, int y, int rot, int W, int H){
+static void tshape(Plot& plot, const DrawCtx& cs, int gx, int gy, int type, uint16_t c, int x, int y, int rot, int W, int H){
     if (type == 0){
-        tpx(plot,sc,gx,gy,x,y,c,W,H); tpx(plot,sc,gx,gy,x+1,y,c,W,H); tpx(plot,sc,gx,gy,x,y-1,c,W,H); tpx(plot,sc,gx,gy,x+1,y-1,c,W,H);
+        tpx(plot,cs,gx,gy,x,y,c,W,H); tpx(plot,cs,gx,gy,x+1,y,c,W,H); tpx(plot,cs,gx,gy,x,y-1,c,W,H); tpx(plot,cs,gx,gy,x+1,y-1,c,W,H);
     } else if (type == 1){
-        if (rot==0){ tpx(plot,sc,gx,gy,x,y,c,W,H); tpx(plot,sc,gx,gy,x+1,y,c,W,H); tpx(plot,sc,gx,gy,x,y-1,c,W,H); tpx(plot,sc,gx,gy,x,y-2,c,W,H); }
-        if (rot==1){ tpx(plot,sc,gx,gy,x,y,c,W,H); tpx(plot,sc,gx,gy,x,y-1,c,W,H); tpx(plot,sc,gx,gy,x+1,y-1,c,W,H); tpx(plot,sc,gx,gy,x+2,y-1,c,W,H); }
-        if (rot==2){ tpx(plot,sc,gx,gy,x+1,y,c,W,H); tpx(plot,sc,gx,gy,x+1,y-1,c,W,H); tpx(plot,sc,gx,gy,x+1,y-2,c,W,H); tpx(plot,sc,gx,gy,x,y-2,c,W,H); }
-        if (rot==3){ tpx(plot,sc,gx,gy,x,y,c,W,H); tpx(plot,sc,gx,gy,x+1,y,c,W,H); tpx(plot,sc,gx,gy,x+2,y,c,W,H); tpx(plot,sc,gx,gy,x+2,y-1,c,W,H); }
+        if (rot==0){ tpx(plot,cs,gx,gy,x,y,c,W,H); tpx(plot,cs,gx,gy,x+1,y,c,W,H); tpx(plot,cs,gx,gy,x,y-1,c,W,H); tpx(plot,cs,gx,gy,x,y-2,c,W,H); }
+        if (rot==1){ tpx(plot,cs,gx,gy,x,y,c,W,H); tpx(plot,cs,gx,gy,x,y-1,c,W,H); tpx(plot,cs,gx,gy,x+1,y-1,c,W,H); tpx(plot,cs,gx,gy,x+2,y-1,c,W,H); }
+        if (rot==2){ tpx(plot,cs,gx,gy,x+1,y,c,W,H); tpx(plot,cs,gx,gy,x+1,y-1,c,W,H); tpx(plot,cs,gx,gy,x+1,y-2,c,W,H); tpx(plot,cs,gx,gy,x,y-2,c,W,H); }
+        if (rot==3){ tpx(plot,cs,gx,gy,x,y,c,W,H); tpx(plot,cs,gx,gy,x+1,y,c,W,H); tpx(plot,cs,gx,gy,x+2,y,c,W,H); tpx(plot,cs,gx,gy,x+2,y-1,c,W,H); }
     } else if (type == 2){
-        if (rot==0){ tpx(plot,sc,gx,gy,x,y,c,W,H); tpx(plot,sc,gx,gy,x+1,y,c,W,H); tpx(plot,sc,gx,gy,x+1,y-1,c,W,H); tpx(plot,sc,gx,gy,x+1,y-2,c,W,H); }
-        if (rot==1){ tpx(plot,sc,gx,gy,x,y,c,W,H); tpx(plot,sc,gx,gy,x+1,y,c,W,H); tpx(plot,sc,gx,gy,x+2,y,c,W,H); tpx(plot,sc,gx,gy,x,y-1,c,W,H); }
-        if (rot==2){ tpx(plot,sc,gx,gy,x,y,c,W,H); tpx(plot,sc,gx,gy,x,y-1,c,W,H); tpx(plot,sc,gx,gy,x,y-2,c,W,H); tpx(plot,sc,gx,gy,x+1,y-2,c,W,H); }
-        if (rot==3){ tpx(plot,sc,gx,gy,x,y-1,c,W,H); tpx(plot,sc,gx,gy,x+1,y-1,c,W,H); tpx(plot,sc,gx,gy,x+2,y-1,c,W,H); tpx(plot,sc,gx,gy,x+2,y,c,W,H); }
+        if (rot==0){ tpx(plot,cs,gx,gy,x,y,c,W,H); tpx(plot,cs,gx,gy,x+1,y,c,W,H); tpx(plot,cs,gx,gy,x+1,y-1,c,W,H); tpx(plot,cs,gx,gy,x+1,y-2,c,W,H); }
+        if (rot==1){ tpx(plot,cs,gx,gy,x,y,c,W,H); tpx(plot,cs,gx,gy,x+1,y,c,W,H); tpx(plot,cs,gx,gy,x+2,y,c,W,H); tpx(plot,cs,gx,gy,x,y-1,c,W,H); }
+        if (rot==2){ tpx(plot,cs,gx,gy,x,y,c,W,H); tpx(plot,cs,gx,gy,x,y-1,c,W,H); tpx(plot,cs,gx,gy,x,y-2,c,W,H); tpx(plot,cs,gx,gy,x+1,y-2,c,W,H); }
+        if (rot==3){ tpx(plot,cs,gx,gy,x,y-1,c,W,H); tpx(plot,cs,gx,gy,x+1,y-1,c,W,H); tpx(plot,cs,gx,gy,x+2,y-1,c,W,H); tpx(plot,cs,gx,gy,x+2,y,c,W,H); }
     } else if (type == 3){
-        if (rot==0 || rot==2){ tpx(plot,sc,gx,gy,x,y,c,W,H); tpx(plot,sc,gx,gy,x+1,y,c,W,H); tpx(plot,sc,gx,gy,x+2,y,c,W,H); tpx(plot,sc,gx,gy,x+3,y,c,W,H); }
-        if (rot==1 || rot==3){ tpx(plot,sc,gx,gy,x,y,c,W,H); tpx(plot,sc,gx,gy,x,y-1,c,W,H); tpx(plot,sc,gx,gy,x,y-2,c,W,H); tpx(plot,sc,gx,gy,x,y-3,c,W,H); }
+        if (rot==0 || rot==2){ tpx(plot,cs,gx,gy,x,y,c,W,H); tpx(plot,cs,gx,gy,x+1,y,c,W,H); tpx(plot,cs,gx,gy,x+2,y,c,W,H); tpx(plot,cs,gx,gy,x+3,y,c,W,H); }
+        if (rot==1 || rot==3){ tpx(plot,cs,gx,gy,x,y,c,W,H); tpx(plot,cs,gx,gy,x,y-1,c,W,H); tpx(plot,cs,gx,gy,x,y-2,c,W,H); tpx(plot,cs,gx,gy,x,y-3,c,W,H); }
     } else if (type == 4){
-        if (rot==0 || rot==2){ tpx(plot,sc,gx,gy,x+1,y,c,W,H); tpx(plot,sc,gx,gy,x,y-1,c,W,H); tpx(plot,sc,gx,gy,x+1,y-1,c,W,H); tpx(plot,sc,gx,gy,x,y-2,c,W,H); }
-        if (rot==1 || rot==3){ tpx(plot,sc,gx,gy,x,y,c,W,H); tpx(plot,sc,gx,gy,x+1,y,c,W,H); tpx(plot,sc,gx,gy,x+1,y-1,c,W,H); tpx(plot,sc,gx,gy,x+2,y-1,c,W,H); }
+        if (rot==0 || rot==2){ tpx(plot,cs,gx,gy,x+1,y,c,W,H); tpx(plot,cs,gx,gy,x,y-1,c,W,H); tpx(plot,cs,gx,gy,x+1,y-1,c,W,H); tpx(plot,cs,gx,gy,x,y-2,c,W,H); }
+        if (rot==1 || rot==3){ tpx(plot,cs,gx,gy,x,y,c,W,H); tpx(plot,cs,gx,gy,x+1,y,c,W,H); tpx(plot,cs,gx,gy,x+1,y-1,c,W,H); tpx(plot,cs,gx,gy,x+2,y-1,c,W,H); }
     } else if (type == 5){
-        if (rot==0 || rot==2){ tpx(plot,sc,gx,gy,x,y,c,W,H); tpx(plot,sc,gx,gy,x,y-1,c,W,H); tpx(plot,sc,gx,gy,x+1,y-1,c,W,H); tpx(plot,sc,gx,gy,x+1,y-2,c,W,H); }
-        if (rot==1 || rot==3){ tpx(plot,sc,gx,gy,x+1,y,c,W,H); tpx(plot,sc,gx,gy,x+2,y,c,W,H); tpx(plot,sc,gx,gy,x,y-1,c,W,H); tpx(plot,sc,gx,gy,x+1,y-1,c,W,H); }
+        if (rot==0 || rot==2){ tpx(plot,cs,gx,gy,x,y,c,W,H); tpx(plot,cs,gx,gy,x,y-1,c,W,H); tpx(plot,cs,gx,gy,x+1,y-1,c,W,H); tpx(plot,cs,gx,gy,x+1,y-2,c,W,H); }
+        if (rot==1 || rot==3){ tpx(plot,cs,gx,gy,x+1,y,c,W,H); tpx(plot,cs,gx,gy,x+2,y,c,W,H); tpx(plot,cs,gx,gy,x,y-1,c,W,H); tpx(plot,cs,gx,gy,x+1,y-1,c,W,H); }
     } else if (type == 6){
-        if (rot==0){ tpx(plot,sc,gx,gy,x,y,c,W,H); tpx(plot,sc,gx,gy,x+1,y,c,W,H); tpx(plot,sc,gx,gy,x+2,y,c,W,H); tpx(plot,sc,gx,gy,x+1,y-1,c,W,H); }
-        if (rot==1){ tpx(plot,sc,gx,gy,x,y,c,W,H); tpx(plot,sc,gx,gy,x,y-1,c,W,H); tpx(plot,sc,gx,gy,x,y-2,c,W,H); tpx(plot,sc,gx,gy,x+1,y-1,c,W,H); }
-        if (rot==2){ tpx(plot,sc,gx,gy,x+1,y,c,W,H); tpx(plot,sc,gx,gy,x,y-1,c,W,H); tpx(plot,sc,gx,gy,x+1,y-1,c,W,H); tpx(plot,sc,gx,gy,x+2,y-1,c,W,H); }
-        if (rot==3){ tpx(plot,sc,gx,gy,x+1,y,c,W,H); tpx(plot,sc,gx,gy,x,y-1,c,W,H); tpx(plot,sc,gx,gy,x+1,y-1,c,W,H); tpx(plot,sc,gx,gy,x+1,y-2,c,W,H); }
+        if (rot==0){ tpx(plot,cs,gx,gy,x,y,c,W,H); tpx(plot,cs,gx,gy,x+1,y,c,W,H); tpx(plot,cs,gx,gy,x+2,y,c,W,H); tpx(plot,cs,gx,gy,x+1,y-1,c,W,H); }
+        if (rot==1){ tpx(plot,cs,gx,gy,x,y,c,W,H); tpx(plot,cs,gx,gy,x,y-1,c,W,H); tpx(plot,cs,gx,gy,x,y-2,c,W,H); tpx(plot,cs,gx,gy,x+1,y-1,c,W,H); }
+        if (rot==2){ tpx(plot,cs,gx,gy,x+1,y,c,W,H); tpx(plot,cs,gx,gy,x,y-1,c,W,H); tpx(plot,cs,gx,gy,x+1,y-1,c,W,H); tpx(plot,cs,gx,gy,x+2,y-1,c,W,H); }
+        if (rot==3){ tpx(plot,cs,gx,gy,x+1,y,c,W,H); tpx(plot,cs,gx,gy,x,y-1,c,W,H); tpx(plot,cs,gx,gy,x+1,y-1,c,W,H); tpx(plot,cs,gx,gy,x+1,y-2,c,W,H); }
     }
 }
 
 template <typename Plot>
-static void tblock(Plot& plot, int sc, int gx, int gy, int x, int y, int w, int h, uint16_t c, int W, int H){
+static void tblock(Plot& plot, const DrawCtx& cs, int gx, int gy, int x, int y, int w, int h, uint16_t c, int W, int H){
     for (int j = 0; j < h; ++j)
         for (int i = 0; i < w; ++i)
-            tpx(plot, sc, gx, gy, x+i, y+j, c, W, H);
+            tpx(plot, cs, gx, gy, x+i, y+j, c, W, H);
 }
 
 template <typename Plot>
 static void draw_impl(Plot& plot, int W, int H, const State& st, const struct tm& t,
-                      int16_t off_x, int16_t off_y, uint8_t scale){
-    int sc = scale;
-    if (!sc){
-        sc = W / 32;
+                      int16_t off_x, int16_t off_y, uint8_t scale, uint8_t scale_y){
+    int scx = scale;
+    int scy = scale_y;
+    if (!scx){
+        scx = W / 32;
         int hs = H / 16;
-        if (hs < sc) sc = hs;
-        if (sc < 1) sc = 1;
+        if (hs < scx) scx = hs;
+        if (scx < 1) scx = 1;
     }
-    const int gx = off_x + (W - 32 * sc) / 2;
-    const int gy = off_y + (H - 8 * sc) / 2;
+    if (!scy) scy = scx;
+    const DrawCtx cs{scx, scy};
+    const int gx = off_x + (W - 32 * scx) / 2;
+    const int gy = off_y + (H - 8 * scy) / 2;
 
     for (int i = 0; i < 4; ++i){
         uint8_t cnt = TP_SIZE[st.digits[i]];
@@ -133,7 +138,7 @@ static void draw_impl(Plot& plot, int W, int H, const State& st, const struct tm
         int xshift = (i == 0) ? 1 : (i == 1) ? 8 : (i == 2) ? 18 : 25;
 
         for (int k = 0; k < st.block[i] && k < cnt; ++k)
-            tshape(plot, sc, gx, gy, tab[k].type, TCOLS[tab[k].color], tab[k].x + xshift, tab[k].y - 1, tab[k].rot, W, H);
+            tshape(plot, cs, gx, gy, tab[k].type, TCOLS[tab[k].color], tab[k].x + xshift, tab[k].y - 1, tab[k].rot, W, H);
 
         if (st.block[i] < cnt){
             const TetrPiece& p = tab[st.block[i]];
@@ -141,13 +146,13 @@ static void draw_impl(Plot& plot, int W, int H, const State& st, const struct tm
             if (rot == 1 && st.fall[i] < (int)(p.y / 2)) rot = 0;
             if (rot == 2){ if (st.fall[i] < (int)(p.y / 3)) rot = 0; if (st.fall[i] < (int)(p.y / 3 * 2)) rot = 1; }
             if (rot == 3){ if (st.fall[i] < (int)(p.y / 4)) rot = 0; if (st.fall[i] < (int)(p.y / 4 * 2)) rot = 1; if (st.fall[i] < (int)(p.y / 4 * 3)) rot = 2; }
-            tshape(plot, sc, gx, gy, p.type, TCOLS[p.color], p.x + xshift, (int)st.fall[i] - 1, rot, W, H);
+            tshape(plot, cs, gx, gy, p.type, TCOLS[p.color], p.x + xshift, (int)st.fall[i] - 1, rot, W, H);
         }
     }
 
     if (t.tm_sec & 1){
-        tblock(plot, sc, gx, gy, 15, 8,  2, 2, TCOLS[3], W, H);
-        tblock(plot, sc, gx, gy, 15, 12, 2, 2, TCOLS[3], W, H);
+        tblock(plot, cs, gx, gy, 15, 8,  2, 2, TCOLS[3], W, H);
+        tblock(plot, cs, gx, gy, 15, 12, 2, 2, TCOLS[3], W, H);
     }
 }
 
@@ -189,19 +194,19 @@ void update(State& st, const struct tm& t, uint32_t now_ms, uint8_t speed){
 }
 
 void draw_gfx(LedFB_GFX* gfx, const State& st, const struct tm& t,
-              int16_t off_x, int16_t off_y, uint8_t scale){
+              int16_t off_x, int16_t off_y, uint8_t scale, uint8_t scale_y){
     const int W = gfx->width();
     const int H = gfx->height();
     auto plot = [gfx](int x, int y, uint16_t c){ gfx->drawPixel(x, y, c); };
-    draw_impl(plot, W, H, st, t, off_x, off_y, scale);
+    draw_impl(plot, W, H, st, t, off_x, off_y, scale, scale_y);
 }
 
 void draw_fb(LedFB<CRGB>* fb, const State& st, const struct tm& t,
-             int16_t off_x, int16_t off_y, uint8_t scale){
+             int16_t off_x, int16_t off_y, uint8_t scale, uint8_t scale_y){
     const int W = fb->w();
     const int H = fb->h();
     auto plot = [fb](int x, int y, uint16_t c){ fb->at(x, y) = LedFB_GFX::colorCRGB(c); };
-    draw_impl(plot, W, H, st, t, off_x, off_y, scale);
+    draw_impl(plot, W, H, st, t, off_x, off_y, scale, scale_y);
 }
 
 } // namespace TetrisClock

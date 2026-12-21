@@ -30,10 +30,8 @@ class CalendarModule : public GenericModule, public Task {
     uint8_t _fc_cur[4]{};
     uint8_t _fc_from[4]{};
 
-    // mini tetris clock offscreen canvas
+    // tetris clock state
     TetrisClock::State _tet_state{};
-    std::shared_ptr<LedFB<uint16_t>> _tet_fb;
-    std::shared_ptr<LedFB_GFX> _tet_gfx;
 
     // cached text masks (5x8 U8g2 font)
     std::unique_ptr<Arduino_Canvas_Mono> _title_mask;

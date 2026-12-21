@@ -35,6 +35,7 @@ static constexpr int CAL_Y_DAYS = 14;
 static constexpr int CAL_CELL_W = 10;
 static constexpr int CAL_ROW_H = 7;
 static constexpr int CAL_BOTTOM_Y = 56;
+static constexpr uint16_t COL_GRID = 0x8410;
 
 // Red days (weekends + holidays/transfers) from calend.ru/work for 2026/2027.
 // Bit (day-1) is set for days marked red (col5) in the site's production
@@ -46,18 +47,18 @@ static const uint32_t kCalRedMasks[2][12] = {
      0x4183060Cu, 0x183060C1u, 0x03060C18u, 0x60C18306u, 0x0C183078u, 0x43060C18u},
 };
 
-// 4x7 digits for the month grid (column bytes, bit0 = top row).
+// 4x6 digits for the month grid (column bytes, bit0 = top row).
 static const uint8_t kCalDigits[10][4] = {
-    {0x3E, 0x41, 0x41, 0x7F},
-    {0x00, 0x42, 0x7F, 0x40},
-    {0x62, 0x51, 0x49, 0x47},
-    {0x22, 0x49, 0x49, 0x7F},
-    {0x1C, 0x12, 0x7F, 0x10},
-    {0x27, 0x45, 0x45, 0x79},
-    {0x3E, 0x49, 0x49, 0x71},
-    {0x01, 0x71, 0x09, 0x07},
-    {0x36, 0x49, 0x49, 0x7F},
-    {0x06, 0x49, 0x49, 0x7F},
+    {0x1E, 0x21, 0x21, 0x3F},
+    {0x00, 0x22, 0x3F, 0x20},
+    {0x22, 0x31, 0x29, 0x27},
+    {0x02, 0x29, 0x29, 0x3F},
+    {0x0C, 0x0A, 0x3F, 0x08},
+    {0x07, 0x25, 0x25, 0x39},
+    {0x1E, 0x29, 0x29, 0x31},
+    {0x01, 0x31, 0x09, 0x07},
+    {0x16, 0x29, 0x29, 0x3F},
+    {0x06, 0x29, 0x29, 0x3F},
 };
 
 static const char* const kCalMonRu[12] = {
@@ -120,7 +121,7 @@ static void drawCalDigit(LedFB_GFX* g, uint8_t d, int x, int y, uint16_t c){
     const uint8_t* gl = kCalDigits[d % 10];
     for (int col = 0; col < 4; ++col){
         uint8_t bits = gl[col];
-        for (int row = 0; row < 7; ++row)
+        for (int row = 0; row < 6; ++row)
             if (bits & (1u << row)) gfxh::px(g, x + col, y + row, c);
     }
 }
@@ -130,7 +131,7 @@ static void drawCalDate(LedFB_GFX* g, int day, int cellX, int y, uint16_t c){
         drawCalDigit(g, day / 10, cellX, y, c);
         drawCalDigit(g, day % 10, cellX + 5, y, c);
     } else {
-        drawCalDigit(g, day, cellX + 3, y, c);
+        drawCalDigit(g, day, cellX + 2, y, c);
     }
 }
 
@@ -414,7 +415,7 @@ void CalendarModule::_draw(LedFB_GFX* gfx){
                 flipdraw::drawFlippingDigit(gfx, _fc_from[i], _fc_cur[i], dx, dy, sc,
                                             COL_WHITE, cy, ch, split, phase);
             else
-                flipdraw::drawDigitPart(gfx, _fc_cur[i], dx, dy, sc, COL_WHITE, cy, cy + ch);
+                flipdraw::drawDigitPart(gfx, _fc_cur[i], dx, dy, sc, COL_WHITE, 0, 64);
             gfxh::hline(gfx, cx, split, cw, 0);
         }
         if (colon_on){
@@ -435,23 +436,12 @@ void CalendarModule::_draw(LedFB_GFX* gfx){
             gfxh::fillRect(gfx, 28, 28, 2, 2, COL_YELLOW);
         }
     } else {
-        // Mini Tetris clock (58x16 region centered vertically), scale 2.
+        // Mini Tetris clock: 2x horizontal, 3x vertical scale, drawn from the
+        // very top of the left area (cubes appear at y=0 and fall down to the
+        // fully visible digits). Calendar covers x>=58 afterwards.
         _reset = false;
-        if (!_tet_fb){
-            _tet_fb = std::make_shared<LedFB<uint16_t>>(58, 16);
-            _tet_gfx = std::make_shared<LedFB_GFX>(_tet_fb);
-        }
-        if (_tet_gfx){
-            _tet_gfx->fillScreen(0);
-            TetrisClock::update(_tet_state, t, nowms, 5);
-            TetrisClock::draw_gfx(_tet_gfx.get(), _tet_state, t, 0, 0, 2);
-            const int yoff = (56 - 16) / 2;
-            for (int y = 0; y < 16; ++y)
-                for (int x = 0; x < 58; ++x){
-                    uint16_t c = _tet_fb->at(x, y);
-                    if (c) gfxh::px(gfx, x, yoff + y, c);
-                }
-        }
+        TetrisClock::update(_tet_state, t, nowms, 5);
+        TetrisClock::draw_gfx(gfx, _tet_state, t, -36, 4, 2, 3);
     }
 
     // ---- calendar (right side, x=58..127) ----
@@ -470,6 +460,12 @@ void CalendarModule::_draw(LedFB_GFX* gfx){
                 }
     }
 
+    // Table grid: 7 columns x 6 week rows, 10x7 px cells.
+    for (int c = 0; c < 7; ++c)
+        gfxh::vline(gfx, CAL_X + c * CAL_CELL_W, CAL_Y_DAYS, 42, COL_GRID);
+    for (int w = 0; w <= 6; ++w)
+        gfxh::hline(gfx, CAL_X, CAL_Y_DAYS + w * CAL_ROW_H, 70, COL_GRID);
+
     const int first = weekdayMon(year, month, 1);
     const int ndays = daysInMonth(year, month);
     const bool have_local = (now_t >= 1700000000);
@@ -477,16 +473,18 @@ void CalendarModule::_draw(LedFB_GFX* gfx){
         for (int col = 0; col < 7; ++col){
             int day = week * 7 + col - first + 1;
             if (day < 1 || day > ndays) continue;
-            const int cx = CAL_X + col * CAL_CELL_W;
-            const int cy = CAL_Y_DAYS + week * CAL_ROW_H;
+            const int lx = CAL_X + col * CAL_CELL_W;
+            const int ly = CAL_Y_DAYS + week * CAL_ROW_H;
+            const int tx = lx + 1;
+            const int ty = ly + 1;
             const bool red = isRedDay(year, month, day);
             const bool today = have_local && (day == t.tm_mday);
             uint16_t color = red ? COL_RED : COL_WHITE;
             if (today){
-                gfxh::fillRect(gfx, cx, cy, 9, 7, red ? COL_RED : COL_GREEN);
+                gfxh::fillRect(gfx, tx, ty, 9, 6, red ? COL_RED : COL_GREEN);
                 color = 0;
             }
-            drawCalDate(gfx, day, cx, cy, color);
+            drawCalDate(gfx, day, tx, ty, color);
         }
     }
 
@@ -519,10 +517,11 @@ void CalendarModule::_draw(LedFB_GFX* gfx){
                 blitMaskSpan(gfx, startX, CAL_BOTTOM_Y, fb, _hol_mask_w, 2,
                              _hol_px, 8, COL_YELLOW);
             } else {
-                int total = _hol_px + 16;
+                // Ticker enters from the right edge and moves left.
+                int total = 128 + _hol_px + 16;
                 int off = (int)((nowms * 20UL / 1000UL) % (uint32_t)total);
-                blitMaskSpan(gfx, 0, CAL_BOTTOM_Y, fb, _hol_mask_w, 2 + off,
-                             128, 8, COL_YELLOW);
+                blitMaskSpan(gfx, 0, CAL_BOTTOM_Y, fb, _hol_mask_w,
+                             2 + off - 128, 128, 8, COL_YELLOW);
             }
         }
     }
