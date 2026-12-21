@@ -154,7 +154,7 @@ static const char* const kModCfgFiles[] = {
   "/sensors.json", "/omnicron.json", "/narodmon.json"
 };
 static const char* const kModLabels[] = {
-  "alrmclock", "clock", "flipclock", "tetrisclock", "mqttsensors", "nowplaying",
+  "alrmclock", "clock", "flipclock", "calendar", "tetrisclock", "mqttsensors", "nowplaying",
   "equalizer", "pixelclock", "weatherclock", "narodmon", "omnicron",
   "txtscroll", "weather", "sensors"
 };

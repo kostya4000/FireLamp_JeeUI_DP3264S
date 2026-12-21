@@ -1,5 +1,19 @@
 # Change Log
 
+## 4.2.43
+ - new module «Календарь на месяц с часами» (`calendar`): 128×64 screen with
+   clock on the left (selectable: mini Flip Clock with flip animation,
+   large stacked digital, mini Tetris), current month calendar on the right
+   (4×7 digits, Mon–Sun), weekends/holidays marked red using production
+   calendar data from calend.ru/work (2026–2027 embedded masks, other years
+   weekends + fixed RF holidays), today highlighted green/red
+ - bottom ticker line: today's holiday fetched from calend.ru RSS
+   (`http://www.calend.ru/rss/today-holidays.rss`, first item matching today)
+   or custom `holiday_text`, fallback localized date/weekday; long text scrolls
+ - module registered in ModuleManager, WebUI, module backup/restore labels;
+   date formatting helper shared (`date_format.hpp`); flip digit renderer
+   extracted to shared `flipclock_draw.hpp`
+
 ## 4.2.42
  - Flip Clock: colon dots blink (~0.5 s on/off) with `blink_colon` option
    (default on)
