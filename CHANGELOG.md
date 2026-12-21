@@ -1,5 +1,16 @@
 # Change Log
 
+## 4.2.56
+ - Free memory / flash headroom (Wi-Fi stability):
+   - Doom fire clock heat buffer (8 KiB) now allocated lazily from heap only
+     when the Doom style is selected instead of living in .bss;
+   - equalizer FFT/real/imag/samples buffers (6 KiB) allocated from heap only
+     while the equalizer is running and freed on stop;
+   - static RAM usage dropped from 79 796 to ~65 420 bytes (~14 KiB freed);
+   - android-chrome-512x512.webp recompressed (64-colour, binary alpha,
+     same 512x512) from 25.8 KiB to 5.3 KiB, freeing ~20 KiB flash; app
+     binary now ~20 KiB below the app0 partition limit.
+
 ## 4.2.55
  - Date overlays no longer shift upward for fonts with descender padding:
    Clock, FlipClock and Tetris date masks compensate for `fontBottomPad()`

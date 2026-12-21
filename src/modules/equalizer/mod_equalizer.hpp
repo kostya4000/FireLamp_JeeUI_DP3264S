@@ -81,6 +81,10 @@ class EqualizerModule : public GenericModule {
     int32_t _i2s_buf[FFT_SAMPLES]{};
     adc_continuous_handle_t _adc{nullptr};
     uint8_t _adc_buf[FFT_SAMPLES * 4]{};
+    // DSP scratch buffers are allocated only while the equalizer is running
+    // (freed in stop()), keeping ~6 KiB of .bss free for Wi-Fi/heap at boot.
+    float *_fft_real{nullptr}, *_fft_imag{nullptr}, *_samples{nullptr};
+    std::unique_ptr<ArduinoFFT<float>> _fft;
     // Cached input configuration used to build the currently open handles.
     int16_t _init_bck{-1}, _init_ws{-1}, _init_sd{-1};
     uint8_t _init_adc_pin{0};

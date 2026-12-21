@@ -257,8 +257,7 @@ void EqualizerModule::_deinit_adc() {
 }
 
 void EqualizerModule::_process(const float* samples, size_t n) {
-    static float s_fft_real[FFT_SAMPLES];
-    static float s_fft_imag[FFT_SAMPLES];
+    if (!_fft || !_fft_real || !_fft_imag) return;
     n = std::min(n, (size_t)FFT_SAMPLES);
     if (!n) return;
 
@@ -277,14 +276,13 @@ void EqualizerModule::_process(const float* samples, size_t n) {
     }
 
     for (int i = 0; i < FFT_SAMPLES; ++i) {
-        s_fft_real[i] = ((size_t)i < n) ? (float)(samples[i] - mean) : 0;
-        s_fft_imag[i] = 0;
+        _fft_real[i] = ((size_t)i < n) ? (float)(samples[i] - mean) : 0;
+        _fft_imag[i] = 0;
     }
 
-    static ArduinoFFT<float> fft(s_fft_real, s_fft_imag, FFT_SAMPLES, 16000.0f);
-    fft.windowing(FFTWindow::Hann, FFTDirection::Forward);
-    fft.compute(FFTDirection::Forward);
-    fft.complexToMagnitude();
+    _fft->windowing(FFTWindow::Hann, FFTDirection::Forward);
+    _fft->compute(FFTDirection::Forward);
+    _fft->complexToMagnitude();
 
     const float bin_hz = 16000.0f / FFT_SAMPLES;
     const float fmin = 60.0f;
@@ -304,7 +302,7 @@ void EqualizerModule::_process(const float* samples, size_t n) {
         if (i1 < i0) i1 = i0;
 
         float mag = 0;
-        for (int i = i0; i <= i1; ++i) mag += s_fft_real[i];
+        for (int i = i0; i <= i1; ++i) mag += _fft_real[i];
         mag /= (float)(i1 - i0 + 1);
 
         const float db = 20.0f * log10f(mag + 1e-6f);
@@ -328,7 +326,12 @@ void EqualizerModule::_process(const float* samples, size_t n) {
 }
 
 void EqualizerModule::_run_task() {
-    static float samples[FFT_SAMPLES];
+    float* samples = _samples;
+    if (!samples) {
+        _task = nullptr;
+        vTaskDelete(nullptr);
+        return;
+    }
     uint32_t errors = 0;
     while (_run) {
         if (_input == 1) {
@@ -413,6 +416,19 @@ void EqualizerModule::start() {
         }
     }
 
+    if (!_fft_real) {
+        _fft_real = (float*)malloc(FFT_SAMPLES * sizeof(float));
+        _fft_imag = (float*)malloc(FFT_SAMPLES * sizeof(float));
+        _samples  = (float*)malloc(FFT_SAMPLES * sizeof(float));
+        if (!_fft_real || !_fft_imag || !_samples) {
+            free(_fft_real); free(_fft_imag); free(_samples);
+            _fft_real = _fft_imag = _samples = nullptr;
+            LOGE(T_equalizer, println, "DSP buffers allocation failed");
+            return;
+        }
+        _fft = std::make_unique<ArduinoFFT<float>>(_fft_real, _fft_imag, FFT_SAMPLES, 16000.0f);
+    }
+
     if (!_attached) {
         _cb.id = (uint32_t)(uintptr_t)this;
         _cb.callback = [this](LedFB_GFX* gfx) { _draw(gfx); };
@@ -444,6 +460,11 @@ void EqualizerModule::stop() {
         _task = nullptr;
     }
 
+#if defined(EQUALIZER_MIC) && EQUALIZER_MIC
+    _fft.reset();
+    free(_fft_real); free(_fft_imag); free(_samples);
+    _fft_real = _fft_imag = _samples = nullptr;
+#endif
     // Keep I2S/ADC handles open across stop/start. Re-initializing ADC
     // continuous mode while FM6373 LCD_CAM is streaming visibly breaks panel
     // sync; handles are released only when pins/input are reconfigured or on

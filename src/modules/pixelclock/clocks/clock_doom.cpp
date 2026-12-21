@@ -73,8 +73,9 @@ enum DoomDigitState : uint8_t {
   DOOM_DIGIT_IGNITE       // new value re-lit, flaring white
 };
 
-// heat[y][x], 0 = cold. 8 KiB of .bss, not heap.
-static uint8_t doom_heat[DOOM_H][DOOM_W];
+// heat[y][x], 0 = cold. Allocated lazily in heap only when Doom style is
+// selected, so the 8 KiB buffer does not occupy .bss at boot.
+static uint8_t (*doom_heat)[DOOM_W] = nullptr;
 static int doom_top = DOOM_H - 1;  // topmost row that currently holds heat
 
 // Per-slot burn state (slot 2 = colon, never burns)
@@ -206,8 +207,15 @@ static void doomDrawGlyph(int x0, int y0, uint8_t value, uint16_t color) {
 }
 
 // ========== Reset ==========
+static bool doomHeatReady() {
+  if (!doom_heat)
+    doom_heat = (uint8_t (*)[DOOM_W])malloc(sizeof(uint8_t[DOOM_H][DOOM_W]));
+  return doom_heat != nullptr;
+}
+
 void resetDoomAnimation() {
-  memset(doom_heat, 0, sizeof(doom_heat));
+  if (doomHeatReady())
+    memset(doom_heat, 0, sizeof(uint8_t[DOOM_H][DOOM_W]));
   doom_top = DOOM_H - 1;
   for (int i = 0; i < 5; i++) {
     doom_state[i] = DOOM_DIGIT_STEADY;
@@ -502,6 +510,10 @@ static void doomOutlineText(int x, int y, const char* str) {
 
 void displayClockWithDoom() {
   if (!doom_init_done) resetDoomAnimation();
+  if (!doom_heat) {
+    pc_display.clearDisplay();
+    return;
+  }
 
   struct tm timeinfo;
   if (!getTimeWithTimeout(&timeinfo)) {
