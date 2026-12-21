@@ -1,5 +1,21 @@
 # Change Log
 
+## 4.2.58
+ - OmniCron can schedule any module/display screen, not just the clock:
+   - new module command events `modWeatherClock`, `modCalendar`,
+     `modCalendarMode`, `modFlipClock`, `modTetrisClock`, `modPixelClock`,
+     `modMqttSensors`, `modNowPlaying`, `modEqualizer`, `modWeather`,
+     `modSensors`, `modNarodmon`, `modAlarmClock`;
+   - `show=<module>` (param 2) stops other full-screen/clock modules and
+     starts the selected one; overlays stay active;
+   - named commands supported: `show=weatherclock`, `show=lunar`,
+     `show=calendar`, `calendar_mode=0/1`, `calendar=1/0`,
+     `weatherclock=1/0`, etc.; numeric `evt=param` syntax remains;
+   - Calendar module got runtime `setMode()` so `show=lunar` switches it to
+     Lunar Clock without editing configuration;
+   - replaced `std::istringstream` command parser with a small manual parser;
+   - WebUI OmniCron task page lists available commands.
+
 ## 4.2.57
  - Date overlay positioning fixed (Clock / FlipClock / TetrisClock):
    - date is anchored by glyph top: Y position 0 + Y offset 0 starts at row 0

@@ -671,16 +671,36 @@ void ModuleManager::_set_module_preset_clone(Interface *interf, JsonVariantConst
   p->mkEmbUI_preset(interf);
 }
 
+void ModuleManager::_moduleSolo(const char* keep){
+  // Full-screen/clock screens are mutually exclusive when OmniCron asks to
+  // "show" one of them. Overlays (MQTT sensors, text scroller, equalizer)
+  // stay untouched.
+  static const char* const screens[] = {
+    T_alrmclock, T_clock, T_flipclock, T_calendar,
+    T_tetrisclock, T_pixelclock, T_weatherclock, T_nowplaying
+  };
+  for (const char* lbl : screens)
+    if (strcmp(lbl, keep) != 0)
+      stop(lbl);
+}
+
+void ModuleManager::_moduleCmd(const char* label, void* data){
+  int32_t action = data ? *reinterpret_cast<int32_t*>(data) : 0;
+  if (action == 0)
+    stop(label);
+  else if (action == 2){
+    _moduleSolo(label);
+    start(label);
+  } else
+    start(label);
+}
+
 void ModuleManager::_cmdEventHandler(esp_event_base_t base, int32_t id, void* data){
   switch (static_cast<evt::lamp_t>(id)){
     // Preset control
-    case evt::lamp_t::modClk : {
-      if (*reinterpret_cast<int32_t*>(data))
-        start(T_clock);
-      else
-        stop(T_clock);
+    case evt::lamp_t::modClk :
+      _moduleCmd(T_clock, data);
       break;
-    }
 
     case evt::lamp_t::modClkPreset : {
       int idx = *reinterpret_cast<int*>(data);
@@ -691,13 +711,9 @@ void ModuleManager::_cmdEventHandler(esp_event_base_t base, int32_t id, void* da
       break;
     }
 
-    case evt::lamp_t::modTxtScroller : {
-      if (*reinterpret_cast<int32_t*>(data))
-        start(T_txtscroll);
-      else
-        stop(T_txtscroll);
+    case evt::lamp_t::modTxtScroller :
+      _moduleCmd(T_txtscroll, data);
       break;
-    }
 
     case evt::lamp_t::modTxtScrollerPreset : {
       int idx = *reinterpret_cast<int*>(data);
@@ -705,6 +721,32 @@ void ModuleManager::_cmdEventHandler(esp_event_base_t base, int32_t id, void* da
         switchPreset(T_txtscroll, random(profilesAvailable(T_txtscroll)));
       else
         switchPreset(T_txtscroll, idx);
+      break;
+    }
+
+    case evt::lamp_t::modWeatherClock : _moduleCmd(T_weatherclock, data); break;
+    case evt::lamp_t::modCalendar : _moduleCmd(T_calendar, data); break;
+    case evt::lamp_t::modFlipClock : _moduleCmd(T_flipclock, data); break;
+    case evt::lamp_t::modTetrisClock : _moduleCmd(T_tetrisclock, data); break;
+    case evt::lamp_t::modPixelClock : _moduleCmd(T_pixelclock, data); break;
+    case evt::lamp_t::modMqttSensors : _moduleCmd(T_mqttsensors, data); break;
+    case evt::lamp_t::modNowPlaying : _moduleCmd(T_nowplaying, data); break;
+    case evt::lamp_t::modEqualizer : _moduleCmd(T_equalizer, data); break;
+    case evt::lamp_t::modWeather : _moduleCmd(T_weather, data); break;
+    case evt::lamp_t::modSensors : _moduleCmd(T_sensors, data); break;
+    case evt::lamp_t::modNarodmon : _moduleCmd(T_narodmon, data); break;
+    case evt::lamp_t::modAlarmClock : _moduleCmd(T_alrmclock, data); break;
+
+    case evt::lamp_t::modCalendarMode : {
+      int32_t mode = data ? *reinterpret_cast<int32_t*>(data) : 0;
+      if (mode < 0 || mode > 1) break;
+      GenericModule* p = _findModule(T_calendar);
+      if (!p){
+        _spawn(T_calendar, false);
+        p = _findModule(T_calendar);
+      }
+      if (p)
+        static_cast<CalendarModule*>(p)->setMode((uint8_t)mode);
       break;
     }
     default:;

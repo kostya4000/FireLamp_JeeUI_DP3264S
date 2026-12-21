@@ -110,6 +110,22 @@ enum class lamp_t:int32_t {
   modTxtScroller,           // Enable/disable Text module. param: unsigned n, if zero, disable, other - enable
   modTxtScrollerPreset,     // switch TextScroller preset, param: signed n, if negative switch to random profile
 
+  // generic screen/module scheduling (used by OmniCron)
+  // param: 0 = stop, 1 = start, 2 = show exclusively (stop other screen modules)
+  modWeatherClock = 260,
+  modCalendar,
+  modCalendarMode,          // param: 0 = month calendar, 1 = Lunar Clock
+  modFlipClock,
+  modTetrisClock,
+  modPixelClock,
+  modMqttSensors,
+  modNowPlaying,
+  modEqualizer,
+  modWeather,
+  modSensors,
+  modNarodmon,
+  modAlarmClock,
+
 
   // **** state change / notification events ****
   fadeStart = 1000,

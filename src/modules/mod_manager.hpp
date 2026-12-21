@@ -408,6 +408,8 @@ private:
 
     // command events handler
     void _cmdEventHandler(esp_event_base_t base, int32_t id, void* data);
+    void _moduleCmd(const char* label, void* data);
+    void _moduleSolo(const char* keep);
 
     /**
      * @brief spawn a new instance of a module with supplied config

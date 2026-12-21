@@ -38,7 +38,9 @@
 #include "omnicron.hpp"
 #include "embuifs.hpp"
 #include "char_const.h"
-#include <sstream>
+#include "evtloop.h"
+#include <stdlib.h>
+#include <string.h>
 #include "EmbUI.h"
 #include "log.h"
 
@@ -168,30 +170,104 @@ void OmniCron::_cron_callback(cronos_tid id, void* arg){
   }
 }
 
+namespace {
+struct OmniAlias { const char* name; int32_t cmd; };
+
+int32_t omniCmdByName(const char* name, size_t len){
+  static const OmniAlias map[] = {
+    {"clock", (int32_t)evt::lamp_t::modClk},
+    {"clk", (int32_t)evt::lamp_t::modClk},
+    {"clk_preset", (int32_t)evt::lamp_t::modClkPreset},
+    {"txtscroll", (int32_t)evt::lamp_t::modTxtScroller},
+    {"txtscroll_preset", (int32_t)evt::lamp_t::modTxtScrollerPreset},
+    {"weatherclock", (int32_t)evt::lamp_t::modWeatherClock},
+    {"forecast", (int32_t)evt::lamp_t::modWeatherClock},
+    {"calendar", (int32_t)evt::lamp_t::modCalendar},
+    {"calendar_mode", (int32_t)evt::lamp_t::modCalendarMode},
+    {"flipclock", (int32_t)evt::lamp_t::modFlipClock},
+    {"tetrisclock", (int32_t)evt::lamp_t::modTetrisClock},
+    {"pixelclock", (int32_t)evt::lamp_t::modPixelClock},
+    {"mqttsensors", (int32_t)evt::lamp_t::modMqttSensors},
+    {"nowplaying", (int32_t)evt::lamp_t::modNowPlaying},
+    {"equalizer", (int32_t)evt::lamp_t::modEqualizer},
+    {"weather", (int32_t)evt::lamp_t::modWeather},
+    {"sensors", (int32_t)evt::lamp_t::modSensors},
+    {"narodmon", (int32_t)evt::lamp_t::modNarodmon},
+    {"alrmclock", (int32_t)evt::lamp_t::modAlarmClock},
+  };
+  for (const auto& a : map)
+    if (strlen(a.name) == len && strncmp(a.name, name, len) == 0)
+      return a.cmd;
+  return -1;
+}
+} // namespace
+
 void OmniCron::_parse_actions(cronos_tid id, const char* expr){
-  // this will parse a simple strings like  '<num>=<num>,...', i.e. '10=42, 11=100, 15=42'
-  std::istringstream iss;
-  iss.str (expr);
+  // Accepts old numeric form "30=42, 11=100" and symbolic form
+  // "show=weatherclock" / "calendar_mode=1,show=lunar" / "show=calendar".
+  const char* p = expr;
+  while (p && *p){
+    while (*p==' ' || *p=='\t' || *p==',' || *p==';' || *p=='\r' || *p=='\n') ++p;
+    if (!*p) break;
 
-  int cmd = 0, param = 0;
-  char ch1, ch2;  // '=' and ',' sepparators
+    char lhs[32], rhs[32];
+    size_t n = 0;
+    while (*p && *p!='=' && *p!=',' && *p!=';' && *p!=' ' && *p!='\t' && *p!='\r' && *p!='\n'){
+      if (n + 1 < sizeof(lhs)) lhs[n++] = *p;
+      ++p;
+    }
+    lhs[n] = 0;
+    while (*p==' ' || *p=='\t') ++p;
+    if (*p != '='){
+      while (*p && *p!=',' && *p!=';' && *p!='\r' && *p!='\n') ++p;
+      continue;
+    }
+    ++p;
+    while (*p==' ' || *p=='\t') ++p;
+    size_t m = 0;
+    while (*p && *p!=',' && *p!=';' && *p!=' ' && *p!='\t' && *p!='\r' && *p!='\n'){
+      if (m + 1 < sizeof(rhs)) rhs[m++] = *p;
+      ++p;
+    }
+    rhs[m] = 0;
 
-  /*
-    WARN! This sstream pulls locales into firmware, it grows around 100k in size and 4k DRAM
-    I need to rewrite this parser!
-    wlocale-inst.o
-    locale-inst.o
-    cxx11-wlocale-inst.o
-    cxx11-locale-inst.o
-  */
+    char* end = nullptr;
+    long num = strtol(lhs, &end, 10);
+    bool lhs_numeric = (end != lhs && *end == 0);
 
-  while(iss >> cmd >> ch1 >> param){
-    LOGV(T_crontab, printf, "add id:%u cmd:%d\n", id, cmd);
-    _actions.emplace_back( id, cmd, param );
-    if(iss.tellg() == -1)
-        break;
-    else
-        iss >> ch2;
+    if (lhs_numeric){
+      int32_t cmd = (int32_t)num;
+      int32_t param = (int32_t)strtol(rhs, nullptr, 10);
+      LOGV(T_crontab, printf, "add id:%u cmd:%d\n", id, cmd);
+      _actions.emplace_back(id, cmd, param);
+      continue;
+    }
+
+    if (strcmp(lhs, "show") == 0){
+      if (strcmp(rhs, "lunar") == 0){
+        _actions.emplace_back(id, (int32_t)evt::lamp_t::modCalendarMode, 1);
+        _actions.emplace_back(id, (int32_t)evt::lamp_t::modCalendar, 2);
+        continue;
+      }
+      if (strcmp(rhs, "calendar") == 0){
+        _actions.emplace_back(id, (int32_t)evt::lamp_t::modCalendarMode, 0);
+        _actions.emplace_back(id, (int32_t)evt::lamp_t::modCalendar, 2);
+        continue;
+      }
+      int32_t cmd = omniCmdByName(rhs, strlen(rhs));
+      if (cmd >= 0){
+        LOGV(T_crontab, printf, "add id:%u cmd:%d (solo)\n", id, cmd);
+        _actions.emplace_back(id, cmd, 2);
+      }
+      continue;
+    }
+
+    int32_t cmd = omniCmdByName(lhs, strlen(lhs));
+    if (cmd >= 0){
+      int32_t param = (int32_t)strtol(rhs, nullptr, 10);
+      LOGV(T_crontab, printf, "add id:%u cmd:%d param:%d\n", id, cmd, param);
+      _actions.emplace_back(id, cmd, param);
+    }
   }
 }
 

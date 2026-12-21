@@ -250,6 +250,30 @@
 - Конфиг хранится в `/modules.json` (секция `calendar`) и входит в
   экспорт/импорт настроек модулей.
 
+### Планировщик OmniCron и переключение экранов
+
+В задачах **OmniCron** поле «Выполняемые команды» теперь принимает не только
+числовые `evt=param`, но и имена модулей/экранов. Удобные команды:
+
+- `show=weatherclock` (или `show=forecast`) — показать только экран прогноза
+  погоды (`Weather clock`), остальные полноэкранные экраны выключаются;
+- `show=lunar` — переключить `calendar` в режим Lunar Clock и показать его;
+- `show=calendar` — включить режим календаря месяца и показать его;
+- `show=clock`, `show=flipclock`, `show=tetrisclock`, `show=pixelclock`,
+  `show=nowplaying`, `show=alrmclock` — аналогично показать один экран;
+- `weatherclock=1/0`, `calendar=1/0`, `calendar_mode=0/1`,
+  `flipclock=1/0`, `tetrisclock=1/0`, `pixelclock=1/0`,
+  `nowplaying=1/0`, `mqttsensors=1/0`, `equalizer=1/0`,
+  `alrmclock=1/0`, `weather=1/0`, `sensors=1/0`, `narodmon=1/0`,
+  `txtscroll=1/0`, `clock=1/0` — включить/выключить без остановки других;
+- несколько команд через запятую или пробел:
+  `calendar_mode=1,show=lunar`; порядок выполнения сохраняется.
+
+Пример расписания: задача `0 8 * * *` с `show=weatherclock`, задача
+`0 10 * * *` с `show=lunar`, задача `0 12 * * *` с `show=calendar`,
+задача `0 22 * * *` с `show=clock`. Оверлеи `mqttsensors`, `txtscroll`,
+`equalizer` при `show=` не выключаются.
+
 ### Эффект «Часы Тетрис» (без даты)
 
 Тот же тетрис-циферблат добавлен и как **самостоятельный эффект** в списке

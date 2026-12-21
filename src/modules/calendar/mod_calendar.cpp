@@ -758,6 +758,15 @@ void CalendarModule::stop(){
     }
 }
 
+void CalendarModule::setMode(uint8_t mode){
+    if (mode > 1) return;
+    {
+        std::lock_guard<std::mutex> lock(_mtx);
+        _mode = mode;
+    }
+    if (_attached) forceNextIteration();
+}
+
 void CalendarModule::load_cfg(JsonVariantConst cfg){
     {
         std::lock_guard<std::mutex> lock(_mtx);

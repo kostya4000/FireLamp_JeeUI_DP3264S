@@ -59,4 +59,5 @@ public:
     ~CalendarModule() override;
     void start() override;
     void stop() override;
+    void setMode(uint8_t mode);
 };
