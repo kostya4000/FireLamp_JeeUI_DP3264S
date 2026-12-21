@@ -1,5 +1,11 @@
 # Change Log
 
+## 4.2.52
+ - Calendar weather: red up / blue down arrows redrawn as proper 4x4 stepped
+   pixel triangles (matching the reference shape) at x=37..40, aligned to
+   high/low temperature rows; current temperature shifted 2 px left so both
+   arrows have 1 px gaps on each side.
+
 ## 4.2.51
  - Calendar module: selectable text font (`text_font`):
    - 255 (default) — native pixel 3x5 font matching the reference board;

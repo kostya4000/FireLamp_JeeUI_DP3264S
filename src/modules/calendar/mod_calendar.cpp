@@ -501,24 +501,26 @@ static void drawWeather(LedFB_GFX* g, bool valid, int id, bool night,
                         float temp, float tmin, float tmax){
     drawWeatherIcon(g, valid ? id : 801, night);
     if (valid){
-        drawTempCurrent(g, 37, 37, (int)lroundf(temp), COL_WHITE);
-        // red up triangle at x=39..41, y=37..39
-        gfxh::px(g, 40, 37, COL_RED);
-        gfxh::hline(g, 39, 38, 3, COL_RED);
-        gfxh::hline(g, 39, 39, 3, COL_RED);
+        drawTempCurrent(g, 35, 37, (int)lroundf(temp), COL_WHITE);
+        // red up triangle 4x4 at x=37..40, y=36..39
+        gfxh::px(g, 38, 36, COL_RED);
+        gfxh::px(g, 38, 37, COL_RED); gfxh::px(g, 39, 37, COL_RED);
+        gfxh::hline(g, 37, 38, 3, COL_RED);
+        gfxh::hline(g, 37, 39, 4, COL_RED);
         drawTempSmall(g, 36, (int)lroundf(tmax), COL_RED);
-        // blue down triangle at x=39..41, y=43..45
-        gfxh::hline(g, 39, 43, 3, COL_BLUE);
-        gfxh::hline(g, 39, 44, 3, COL_BLUE);
-        gfxh::px(g, 40, 45, COL_BLUE);
+        // blue down triangle 4x4 at x=37..40, y=43..46
+        gfxh::hline(g, 37, 43, 4, COL_BLUE);
+        gfxh::hline(g, 37, 44, 3, COL_BLUE);
+        gfxh::px(g, 38, 45, COL_BLUE); gfxh::px(g, 39, 45, COL_BLUE);
+        gfxh::px(g, 38, 46, COL_BLUE);
         drawTempSmall(g, 42, (int)lroundf(tmin), COL_BLUE);
     } else {
         // placeholder "--°"
-        gfxh::fillRect(g, 23, 40, 3, 2, COL_WHITE);
-        gfxh::fillRect(g, 29, 40, 3, 2, COL_WHITE);
-        gfxh::px(g, 35, 38, COL_WHITE); gfxh::px(g, 36, 38, COL_WHITE); gfxh::px(g, 37, 38, COL_WHITE);
-        gfxh::px(g, 35, 39, COL_WHITE);                               gfxh::px(g, 37, 39, COL_WHITE);
-        gfxh::px(g, 35, 40, COL_WHITE); gfxh::px(g, 36, 40, COL_WHITE); gfxh::px(g, 37, 40, COL_WHITE);
+        gfxh::fillRect(g, 21, 40, 3, 2, COL_WHITE);
+        gfxh::fillRect(g, 27, 40, 3, 2, COL_WHITE);
+        gfxh::px(g, 33, 38, COL_WHITE); gfxh::px(g, 34, 38, COL_WHITE); gfxh::px(g, 35, 38, COL_WHITE);
+        gfxh::px(g, 33, 39, COL_WHITE);                               gfxh::px(g, 35, 39, COL_WHITE);
+        gfxh::px(g, 33, 40, COL_WHITE); gfxh::px(g, 34, 40, COL_WHITE); gfxh::px(g, 35, 40, COL_WHITE);
     }
 }
 
