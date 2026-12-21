@@ -1,5 +1,15 @@
 # Change Log
 
+## 4.2.42
+ - Flip Clock: colon dots blink (~0.5 s on/off) with `blink_colon` option
+   (default on)
+ - Flip Clock: clock position controls `pos_x`/`pos_y` (−128..128, offset
+   from screen center) shifting cards, digits and colon; date has its own
+   `date_x`/`date_y`
+ - Flip Clock: transparent background — full-screen fill removed, so the
+   active effect stays visible around/between cards, behind colon and around
+   date; `color_bg` now controls the card hinge line color
+
 ## 4.2.41
  - Flip Clock: added date line with the same settings as Tetris clock
    (`date_on` default on, `date_style` digits/text/custom, `date_fmt`,

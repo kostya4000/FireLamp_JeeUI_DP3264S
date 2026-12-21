@@ -12,6 +12,9 @@
 
 static constexpr const char* T_flip_seconds = "show_seconds";
 static constexpr const char* T_flip_24h     = "use24h";
+static constexpr const char* T_flip_blink   = "blink_colon";
+static constexpr const char* T_flip_pos_x   = "pos_x";
+static constexpr const char* T_flip_pos_y   = "pos_y";
 static constexpr const char* T_flip_col_txt = "color_txt";
 static constexpr const char* T_flip_col_card= "color_card";
 static constexpr const char* T_flip_col_bg  = "color_bg";
@@ -248,6 +251,15 @@ void FlipClockModule::load_cfg(JsonVariantConst cfg){
     std::lock_guard<std::mutex> lock(_mtx);
     _show_seconds = cfg[T_flip_seconds] | _show_seconds;
     _use24h       = cfg[T_flip_24h] | _use24h;
+    _blink_colon  = cfg[T_flip_blink] | _blink_colon;
+    int px = cfg[T_flip_pos_x] | (int)_pos_x;
+    if (px < -128) px = -128;
+    if (px > 128) px = 128;
+    _pos_x = (int16_t)px;
+    int py = cfg[T_flip_pos_y] | (int)_pos_y;
+    if (py < -128) py = -128;
+    if (py > 128) py = 128;
+    _pos_y = (int16_t)py;
     _color_txt    = (uint16_t)(cfg[T_flip_col_txt]  | _color_txt);
     _color_card   = (uint16_t)(cfg[T_flip_col_card] | _color_card);
     _color_bg     = (uint16_t)(cfg[T_flip_col_bg]   | _color_bg);
@@ -292,6 +304,9 @@ void FlipClockModule::load_cfg(JsonVariantConst cfg){
 void FlipClockModule::generate_cfg(JsonVariant cfg) const{
     cfg[T_flip_seconds] = _show_seconds;
     cfg[T_flip_24h] = _use24h;
+    cfg[T_flip_blink] = _blink_colon;
+    cfg[T_flip_pos_x] = _pos_x;
+    cfg[T_flip_pos_y] = _pos_y;
     cfg[T_flip_col_txt] = _color_txt;
     cfg[T_flip_col_card] = _color_card;
     cfg[T_flip_col_bg] = _color_bg;
@@ -361,9 +376,19 @@ void FlipClockModule::_draw(LedFB_GFX* gfx){
 
     const int W = gfx->width();
     const int H = gfx->height();
-    const FlipLayout L = makeLayout(W, H, _show_seconds, _date_on);
+    FlipLayout L = makeLayout(W, H, _show_seconds, _date_on);
+    for (int i = 0; i < L.n; ++i){
+        L.cardX[i] += _pos_x;
+        L.digitX[i] += _pos_x;
+    }
+    L.colonX[0] += _pos_x;
+    L.colonX[1] += _pos_x;
+    L.y += _pos_y;
+    L.split += _pos_y;
+    L.digitY += _pos_y;
 
-    gfx->fillScreen(_color_bg);
+    // Keep the effect visible behind the cards: no full-screen fill, only the
+    // clock cards, digits, colon and hinge lines are drawn on top of it.
 
     const int radius = (L.sc >= 3) ? 2 : 1;
     for (int i = 0; i < L.n; ++i){
@@ -381,12 +406,14 @@ void FlipClockModule::_draw(LedFB_GFX* gfx){
 
     const int dots = _show_seconds ? 2 : 1;
     const int ds = L.dot;
-    for (int i = 0; i < dots; ++i){
-        const int cx = L.colonX[i] - ds / 2;
-        const int y1 = L.y + L.ch * 3 / 8;
-        const int y2 = L.y + L.ch * 5 / 8;
-        gfxh::fillRect(gfx, cx, y1 - ds / 2, ds, ds, _color_txt);
-        gfxh::fillRect(gfx, cx, y2 - ds / 2, ds, ds, _color_txt);
+    if (!_blink_colon || ((nowms / 500U) & 1U) == 0){
+        for (int i = 0; i < dots; ++i){
+            const int cx = L.colonX[i] - ds / 2;
+            const int y1 = L.y + L.ch * 3 / 8;
+            const int y2 = L.y + L.ch * 5 / 8;
+            gfxh::fillRect(gfx, cx, y1 - ds / 2, ds, ds, _color_txt);
+            gfxh::fillRect(gfx, cx, y2 - ds / 2, ds, ds, _color_txt);
+        }
     }
 
     if (_date_on && _date_mask){

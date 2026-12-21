@@ -13,9 +13,11 @@
 class FlipClockModule : public GenericModule {
     bool _show_seconds{false};
     bool _use24h{true};
+    bool _blink_colon{true};
+    int16_t _pos_x{0}, _pos_y{0};   // clock position offset from center
     uint16_t _color_txt{0xFFFF};
     uint16_t _color_card{0x2104};
-    uint16_t _color_bg{0x0000};
+    uint16_t _color_bg{0x0000};     // hinge line color; background stays transparent
 
     // дата (те же поля и шрифты, что в модуле «Часы Тетрис»)
     bool _date_on{true};
