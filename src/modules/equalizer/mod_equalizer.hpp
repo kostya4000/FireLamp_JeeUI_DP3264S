@@ -81,6 +81,9 @@ class EqualizerModule : public GenericModule {
     int32_t _i2s_buf[FFT_SAMPLES]{};
     adc_continuous_handle_t _adc{nullptr};
     uint8_t _adc_buf[FFT_SAMPLES * 4]{};
+    // Cached input configuration used to build the currently open handles.
+    int16_t _init_bck{-1}, _init_ws{-1}, _init_sd{-1};
+    uint8_t _init_adc_pin{0};
 #endif
 
     void _run_task();

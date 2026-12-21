@@ -134,6 +134,18 @@ bool hub75_pins_valid(const int8_t *pins, size_t n, int8_t internal_pin,
     return true;
 }
 
+// FM6373 PCLK limit. On Huidu HD-WF2/WF4 (no/slower external memory) PCLK
+// above 3.2 MHz starves the row refill task and hangs the board; the S3
+// development board with octal PSRAM is stable up to 4.2 MHz. Keep a safe
+// compile-time ceiling so a saved config cannot brick the controller on boot.
+uint32_t fm6373_max_pclk() {
+#if defined(ARDUINO_HUIDU_HD_WF2) || defined(ARDUINO_HUIDU_HD_WF4) || defined(ARDUINO_HUIDU_HD_WFX)
+    return 3200000;
+#else
+    return 4200000;
+#endif
+}
+
 // Read the HUB75 pin map + FM6373 clock from display.json.
 void hub75_read_pins(const JsonDocument &doc, Hub75Pins &p) {
     const JsonVariantConst h = doc[T_hub75];
@@ -153,8 +165,13 @@ void hub75_read_pins(const JsonDocument &doc, Hub75Pins &p) {
     p.oe  = hub75_pin(h[T_OE],  p.oe);
     p.lat = hub75_pin(h[T_LAT], p.lat);
     p.fmclk = (uint32_t)(h[T_fmclk] | 3200) * 1000;
+    const uint32_t max_pclk = fm6373_max_pclk();
     if (p.fmclk < 500000)  p.fmclk = 500000;
-    if (p.fmclk > 8000000) p.fmclk = 8000000;
+    if (p.fmclk > max_pclk) {
+        LOGW(T_Display, printf, "FM6373 PCLK %u Hz exceeds safe limit %u Hz, clamping\n",
+             (unsigned)p.fmclk, (unsigned)max_pclk);
+        p.fmclk = max_pclk;
+    }
     p.fmgain = (uint8_t)(h[T_fmgain] | 255);
 }
 
@@ -312,12 +329,12 @@ bool LEDDisplay::_start_hub75(const JsonDocument& doc){
     const uint16_t w = h[T_width] | 64;
     const uint16_t height = h[T_height] | 32;
     const HUB75_I2S_CFG::i2s_pins pins = {
-        (int8_t)(h[T_R1] | -1), (int8_t)(h[T_G1] | -1), (int8_t)(h[T_B1] | -1),
-        (int8_t)(h[T_R2] | -1), (int8_t)(h[T_G2] | -1), (int8_t)(h[T_B2] | -1),
-        (int8_t)(h[T_A] | -1),  (int8_t)(h[T_B] | -1),
-        (int8_t)(h[T_C] | -1),  (int8_t)(h[T_D] | -1),
-        (int8_t)(h[T_E] | -1),  (int8_t)(h[T_LAT] | -1),
-        (int8_t)(h[T_OE] | -1), (int8_t)(h[T_CLK] | -1)
+        ui_pins.r1, ui_pins.g1, ui_pins.b1,
+        ui_pins.r2, ui_pins.g2, ui_pins.b2,
+        ui_pins.a,  ui_pins.b,
+        ui_pins.c,  ui_pins.d,
+        ui_pins.e,  ui_pins.lat,
+        ui_pins.oe, ui_pins.clk
     };
     const int required_pins[] = {
         pins.r1, pins.g1, pins.b1, pins.r2, pins.g2, pins.b2,

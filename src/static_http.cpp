@@ -1,6 +1,10 @@
 #ifndef NO_EMBEDDED_FILES
 
 #include "EmbUI.h"
+#include "embuifs.hpp"
+#include "nvs_handle.hpp"
+#include <LittleFS.h>
+#include <vector>
 #include "../embed/embed.h"
 
 
@@ -138,8 +142,169 @@ static void mk_response(embedded_data_t obj, AsyncWebServerRequest* req){
 }
 
 
+// ---------------------------------------------------------------------------
+// Module configuration backup / restore (JSON)
+//
+// New modules keep their settings in /modules.json, legacy modules in their
+// own JSON files. Export bundles those files plus the active-module list
+// (NVS namespace "module") so a full flash erase can be restored in one step.
+// ---------------------------------------------------------------------------
+static const char* const kModCfgFiles[] = {
+  "/modules.json", "/clock.json", "/weather.json", "/txtscroll.json",
+  "/sensors.json", "/omnicron.json", "/narodmon.json"
+};
+static const char* const kModLabels[] = {
+  "alrmclock", "clock", "tetrisclock", "mqttsensors", "nowplaying",
+  "equalizer", "pixelclock", "weatherclock", "narodmon", "omnicron",
+  "txtscroll", "weather", "sensors"
+};
+
+static bool modcfg_file_allowed(const char* path) {
+  if (!path) return false;
+  for (const char* p : kModCfgFiles)
+    if (!strcmp(path, p)) return true;
+  return false;
+}
+
+static bool modcfg_label_allowed(const char* lbl) {
+  if (!lbl) return false;
+  for (const char* p : kModLabels)
+    if (!strcmp(lbl, p)) return true;
+  return false;
+}
+
+static void modcfg_export_http(AsyncWebServerRequest* request) {
+  JsonDocument doc;
+  doc["format"] = "firelamp-module-backup";
+  doc["version"] = 1;
+  JsonObject files = doc["files"].to<JsonObject>();
+  for (const char* path : kModCfgFiles) {
+    if (!LittleFS.exists(path)) continue;
+    JsonDocument fdoc;
+    if (embuifs::deserializeFile(fdoc, path) || fdoc.isNull()) continue;
+    files[path].set(fdoc.as<JsonVariantConst>());
+  }
+
+  JsonArray active = doc["active"].to<JsonArray>();
+  esp_err_t err;
+  auto handle = nvs::open_nvs_handle("module", NVS_READONLY, &err);
+  if (err == ESP_OK && handle) {
+    for (const char* lbl : kModLabels) {
+      uint32_t state = 0;
+      if (handle->get_item(lbl, state) == ESP_OK && state)
+        active.add(lbl);
+    }
+  }
+
+  // Now Playing keeps its HA token and auto-switch flags in NVS rather than
+  // /modules.json, so save that namespace as well to survive a full erase.
+  JsonObject np = doc["nvs"]["nowplaying"].to<JsonObject>();
+  esp_err_t nerr;
+  auto nhandle = nvs::open_nvs_handle("nowplaying", NVS_READONLY, &nerr);
+  if (nerr == ESP_OK && nhandle) {
+    size_t tlen = 0;
+    if (nhandle->get_item_size(nvs::ItemType::SZ, "ha_token", tlen) == ESP_OK && tlen) {
+      std::vector<char> tbuf(tlen);
+      if (nhandle->get_string("ha_token", tbuf.data(), tlen) == ESP_OK)
+        np["ha_token"] = tbuf.data();
+    }
+    uint8_t flag = 0;
+    if (nhandle->get_item("saved_clock", flag) == ESP_OK) np["saved_clock"] = flag;
+    if (nhandle->get_item("saved_tetris", flag) == ESP_OK) np["saved_tetris"] = flag;
+    if (nhandle->get_item("saved_pixelclock", flag) == ESP_OK) np["saved_pixelclock"] = flag;
+  }
+  if (np.size() == 0) {
+    JsonObject root = doc.as<JsonObject>();
+    root.remove("nvs");
+  }
+
+  String out;
+  serializeJson(doc, out);
+  AsyncWebServerResponse* resp = request->beginResponse(200, "application/json", out);
+  resp->addHeader("Content-Disposition", "attachment; filename=\"firelamp_modules.json\"");
+  resp->addHeader("Cache-Control", "no-store");
+  request->send(resp);
+}
+
+static void modcfg_import_http(AsyncWebServerRequest* request, JsonVariant& json) {
+  JsonObject obj = json.as<JsonObject>();
+  JsonObject files = obj["files"].as<JsonObject>();
+  if (files.isNull()) {
+    request->send(400, "application/json", "{\"success\":false,\"error\":\"files object missing\"}");
+    return;
+  }
+
+  bool ok = true;
+  int count = 0;
+  for (JsonPair kv : files) {
+    const char* path = kv.key().c_str();
+    if (!modcfg_file_allowed(path)) continue;
+    JsonDocument fdoc;
+    fdoc.set(kv.value());
+    if (embuifs::serialize2file(fdoc, path))
+      ++count;
+    else
+      ok = false;
+  }
+
+  JsonArray active = obj["active"].as<JsonArray>();
+  esp_err_t err;
+  auto handle = nvs::open_nvs_handle("module", NVS_READWRITE, &err);
+  if (err == ESP_OK && handle) {
+    for (const char* lbl : kModLabels)
+      handle->erase_item(lbl);
+    if (!active.isNull()) {
+      for (JsonVariant v : active) {
+        const char* lbl = v.as<const char*>();
+        if (modcfg_label_allowed(lbl)) {
+          uint32_t state = 1;
+          handle->set_item(lbl, state);
+        }
+      }
+    }
+  } else {
+    ok = false;
+  }
+
+  // Restore Now Playing NVS data (HA token and auto-switch flags).
+  JsonObject np = obj["nvs"]["nowplaying"].as<JsonObject>();
+  if (!np.isNull()) {
+    esp_err_t nerr;
+    auto nhandle = nvs::open_nvs_handle("nowplaying", NVS_READWRITE, &nerr);
+    if (nerr == ESP_OK && nhandle) {
+      const char* token = np["ha_token"] | "";
+      if (token && *token)
+        nhandle->set_string("ha_token", token);
+      const char* flags[] = {"saved_clock", "saved_tetris", "saved_pixelclock"};
+      for (const char* key : flags) {
+        if (np[key].is<int>()) {
+          uint8_t v = (uint8_t)np[key].as<int>();
+          nhandle->set_item(key, v);
+        }
+      }
+      nhandle->commit();
+    }
+  }
+
+  JsonDocument resp;
+  resp["success"] = ok;
+  resp["files"] = count;
+  String out;
+  serializeJson(resp, out);
+  request->send(200, "application/json", out);
+}
+
+static std::unique_ptr<AsyncCallbackJsonWebHandler> s_modcfg_import_handler;
+
 void set_static_http_handlers(){
   embui.server.rewrite("/", INDEX_FILE);
+
+  embui.server.on("/api/modules/export", HTTP_GET, [](AsyncWebServerRequest* request){ modcfg_export_http(request); });
+  s_modcfg_import_handler = std::make_unique<AsyncCallbackJsonWebHandler>(
+      "/api/modules/import",
+      [](AsyncWebServerRequest* request, JsonVariant& json){ modcfg_import_http(request, json); });
+  s_modcfg_import_handler->setMaxContentLength(65536);
+  embui.server.addHandler(s_modcfg_import_handler.get());
   embui.server.on(INDEX_FILE, HTTP_GET, [](AsyncWebServerRequest *request){ mk_response(embedded_data_t::index, request); } );
   // embui
   embui.server.on("/js/lodash.js", HTTP_GET, [](AsyncWebServerRequest *request){ mk_response(embedded_data_t::lodash, request); } );

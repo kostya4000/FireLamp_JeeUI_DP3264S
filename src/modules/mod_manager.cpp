@@ -112,11 +112,12 @@ void GenericModule::setConfig(JsonVariantConst cfg){
   save();
 }
 
-void GenericModule::load(){
+void GenericModule::load(bool activate){
   JsonDocument doc;
   embuifs::deserializeFile(doc, mkFileName().c_str());
   load_cfg(_def_config ? doc[label] : doc);
-  start();
+  if (activate)
+    start();
 }
 
 void GenericModule::save(){
@@ -174,7 +175,11 @@ void GenericModule::mkEmbUIpage(Interface *interf, JsonVariantConst data, const 
 // ****  GenericModuleProfiles methods
 
 
-void GenericModuleProfiles::switchPreset(int32_t idx, bool keepcurrent){
+void GenericModuleProfiles::load(bool activate){
+  switchPreset(-1, false, activate);
+}
+
+void GenericModuleProfiles::switchPreset(int32_t idx, bool keepcurrent, bool activate){
   // check I do not need to load preset's config
   if (keepcurrent){
     if (idx >= 0 && idx < MAX_NUM_OF_PROFILES)
@@ -204,7 +209,8 @@ void GenericModuleProfiles::switchPreset(int32_t idx, bool keepcurrent){
   }
   // load module's config
   load_cfg(profiles[_profilenum][T_cfg]);
-  start();
+  if (activate)
+    start();
 }
 
 void GenericModuleProfiles::save(){
@@ -444,41 +450,52 @@ void ModuleManager::stop(const char* label){
   }
 }
 
+GenericModule* ModuleManager::_findModule(const char* label){
+  if (!label) return nullptr;
+  auto i = std::find_if(_modules.begin(), _modules.end(), MatchLabel<module_pt>(label));
+  if (i != _modules.end())
+    return (*i).get();
+  auto j = std::find_if(_stopped.begin(), _stopped.end(), MatchLabel<module_pt>(label));
+  if (j != _stopped.end())
+    return (*j).get();
+  return nullptr;
+}
+
 void ModuleManager::getConfig(JsonObject obj, const char* label){
   LOGV(T_ModMGR, printf, "getConfig for: %s\n", label);
 
-  auto i = std::find_if(_modules.begin(), _modules.end(), MatchLabel<module_pt>(label));
-  if ( i != _modules.end() ) {
-    (*i)->getConfig(obj);
-    String l(A_set_mod_preset, strlen(A_set_mod_preset) - 1 );   // chop last '*'
-    l += label;
-    obj[l] = (*i)->getCurrentProfileNum();
-    
-    return;
+  // find an active or previously loaded instance; never auto-start a module
+  // just to read its configuration
+  GenericModule* p = _findModule(label);
+  if (!p) {
+    _spawn(label, false);
+    p = _findModule(label);
   }
+  if (!p) return;
 
-  // module instance is not created, spawn a module and call to return it's config again
-  _spawn(label);
-  getConfig(obj, label);
+  p->getConfig(obj);
+  String l(A_set_mod_preset, strlen(A_set_mod_preset) - 1 );   // chop last '*'
+  l += label;
+  obj[l] = p->getCurrentProfileNum();
 }
 
 void ModuleManager::setConfig(const char* label, JsonVariantConst cfg){
   LOGD(T_ModMGR, printf, "setConfig for: %s\n", label);
 
-  auto i = std::find_if(_modules.begin(), _modules.end(), MatchLabel<module_pt>(label));
-  if ( i == _modules.end() ) {
+  GenericModule* p = _findModule(label);
+  if (!p) {
     LOGV(T_ModMGR, println, "module does not exist, spawn a new one");
-    // such module does not exist currently, spawn a new one and run same call again
-    _spawn(label);
-    setConfig(label, cfg);
-    return;
+    // spawn in inactive state, applying config must not start the module
+    _spawn(label, false);
+    p = _findModule(label);
   }
+  if (!p) return;
 
   // apply and save module's configuration
-  (*i)->setConfig(cfg);
+  p->setConfig(cfg);
 }
 
-void ModuleManager::_spawn(const char* label){
+void ModuleManager::_spawn(const char* label, bool activate){
   LOGD(T_ModMGR, printf, "spawn: %s\n", label);
   // spawn a new module based on label
   std::unique_ptr<GenericModule> w;
@@ -512,8 +529,15 @@ void ModuleManager::_spawn(const char* label){
   } else
     return;   // no such module exist
 
-  // load module's config from file
-  w->load();
+  // load module's config from file (optionally starting it)
+  w->load(activate);
+
+  if (!activate) {
+    // keep an inactive instance with loaded configuration for WebUI editing
+    _stopped.emplace_back(std::move(w));
+    return;
+  }
+
   // move it into container
   _modules.emplace_back(std::move(w));
 
@@ -554,10 +578,10 @@ bool ModuleManager::getModuleStatus(const char* label) const {
   return (i != _modules.end());
 }
 
-void ModuleManager::switchPreset(const char* label, int32_t idx){
-  auto i = std::find_if(_modules.begin(), _modules.end(), MatchLabel<module_pt>(label));
-  if (i != _modules.end())
-    (*i)->switchPreset(idx);
+void ModuleManager::switchPreset(const char* label, int32_t idx, bool activate){
+  GenericModule* p = _findModule(label);
+  if (p)
+    p->switchPreset(idx, false, activate);
 }
 
 uint32_t ModuleManager::profilesAvailable(const char* label) const {
@@ -572,11 +596,11 @@ void ModuleManager::_make_embui_page(Interface *interf, JsonVariantConst data, c
   std::string_view lbl(action);
   lbl.remove_prefix(std::string_view(T_ui_page_module_mask).length()-1);    // chop off prefix string
 
-  // check if such module instance exist, if not - then spawn it
-  if (!getModuleStatus(lbl.data()))
-    _spawn(lbl.data());
+  // check if such module instance exist, if not - load its config without starting it
+  if (!_findModule(lbl.data()))
+    _spawn(lbl.data(), false);
 
-  auto p = getModulePtr(lbl.data());
+  auto p = _findModule(lbl.data());
   if (p){
     // call module's method to build it's UI page
     LOGD(T_ModMGR, printf, "mk mod page:%s\n", lbl.data());
@@ -606,7 +630,7 @@ void ModuleManager::_switch_module_preset(Interface *interf, JsonVariantConst da
   std::string_view lbl(action);
   lbl.remove_prefix(std::string_view(A_set_mod_preset).length()-1); // chop off prefix before '*'
 
-  switchPreset(lbl.data(), data);
+  switchPreset(lbl.data(), data, getModuleStatus(lbl.data()));
 
   // send to webUI refreshed module's config
   JsonDocument doc;
@@ -619,24 +643,24 @@ void ModuleManager::_set_module_preset_lbl(Interface *interf, JsonVariantConst d
   JsonVariantConst v = data[T_module];
   if (!v.is<const char*>()) return;
 
-  auto i = std::find_if(_modules.begin(), _modules.end(), MatchLabel<module_pt>(v.as<const char*>()));
-  if (i == _modules.end()) return;
+  GenericModule* p = _findModule(v.as<const char*>());
+  if (!p) return;
 
-  (*i)->setPresetLabel(data[T_modpreset_lbl]);
-  (*i)->save();
-  (*i)->mkEmbUI_preset(interf);
+  p->setPresetLabel(data[T_modpreset_lbl]);
+  p->save();
+  p->mkEmbUI_preset(interf);
 }
 
 void ModuleManager::_set_module_preset_clone(Interface *interf, JsonVariantConst data, const char* action){
   JsonVariantConst v = data[T_module];
   if (!v.is<const char*>()) return;
 
-  auto i = std::find_if(_modules.begin(), _modules.end(), MatchLabel<module_pt>(v.as<const char*>()));
-  if (i == _modules.end()) return;
+  GenericModule* p = _findModule(v.as<const char*>());
+  if (!p) return;
 
-  (*i)->switchPreset(data[T_modpreset_clone], true);
-  (*i)->save();
-  (*i)->mkEmbUI_preset(interf);
+  p->switchPreset(data[T_modpreset_clone], true, false);
+  p->save();
+  p->mkEmbUI_preset(interf);
 }
 
 void ModuleManager::_cmdEventHandler(esp_event_base_t base, int32_t id, void* data){

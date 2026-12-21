@@ -98,6 +98,7 @@ struct Clock {
     void _detach_overlays();
     void _resume();
     void _pause();
+    void _apply_effect();
 
     // cockoo/talking clock
     void _cockoo_events(std::tm *tm);

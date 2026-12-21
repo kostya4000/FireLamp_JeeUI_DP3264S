@@ -44,6 +44,10 @@ void GenericSensor::run(){
  * default constructor
 **/
 SensorManager::SensorManager() : GenericModule(T_sensors, false){
+  _bosch.descr = "Комната"; _bosch.rate = 20; _bosch.stream = 0;
+  _sht.descr   = "Комната"; _sht.model = 5; _sht.rate = 30; _sht.stream = 0;
+  _sgp.descr   = "воздух";  _sgp.rate = 10; _sgp.stream = 0;
+  _rtc_descr   = "RTC Clock"; _rtc_model = 1;
   set( 1000, TASK_FOREVER, [this](){ _poll_sensors(); } );
   ts.addTask(*this);
 }
@@ -60,52 +64,144 @@ void SensorManager::load_cfg(JsonVariantConst cfg){
   LOGD(T_sensors, println, "creating sensors pool");
   JsonArrayConst arr = cfg[T_sensors];
 
-  for(JsonVariantConst v : arr){
-    if (!v[T_enabled])
-      continue;
+  if (!arr.isNull()) {
+    // Legacy schema: { "sensors": [ {type, enabled, ...}, ... ] }
+    _bosch.enabled = _sht.enabled = _sgp.enabled = false;
+    _rtc_enabled = false;
+    for (JsonVariantConst v : arr) {
+      if (!v[T_type].is<const char*>()) continue;
+      const char* tp = v[T_type].as<const char*>();
+      if (!strcmp(tp, T_Bosch_BMx)) {
+        _bosch.enabled = v[T_enabled] | false;
+        _bosch.descr = (const char*)(v[T_descr] | "Комната");
+        _bosch.rate = v[T_publish_rate] | 20;
+        _bosch.stream = v[T_destination] | 0;
+        _bosch.temp_offset = v["temp_offset"] | 0.0f;
+      } else if (!strcmp(tp, T_Si70xx)) {
+        _sht.enabled = v[T_enabled] | false;
+        _sht.model = v[T_model] | 0;
+        _sht.descr = (const char*)(v[T_descr] | "Комната");
+        _sht.rate = v[T_publish_rate] | 30;
+        _sht.stream = v[T_destination] | 0;
+        _sht.temp_offset = v["temp_offset"] | 0.0f;
+      } else if (!strcmp(tp, T_SGP30)) {
+        _sgp.enabled = v[T_enabled] | false;
+        _sgp.descr = (const char*)(v[T_descr] | "воздух");
+        _sgp.rate = v[T_publish_rate] | 10;
+        _sgp.stream = v[T_destination] | 0;
+      } else if (!strcmp(tp, T_RTC)) {
+        _rtc_enabled = v[T_enabled] | false;
+        _rtc_model = v[T_model] | 1;
+        if (v[T_descr].is<const char*>()) _rtc_descr = v[T_descr].as<const char*>();
+      }
+    }
+  } else {
+    // WebUI schema (flat keys)
+    auto getStr = [](JsonVariantConst v, const char* def) -> String {
+      return v.is<const char*>() ? String(v.as<const char*>()) : String(def);
+    };
+    _bosch.enabled = cfg["bosch_enabled"] | false;
+    _bosch.descr = getStr(cfg["bosch_descr"], "Комната");
+    _bosch.rate = cfg["bosch_rate"] | 20;
+    _bosch.stream = cfg["bosch_stream"] | 0;
+    _bosch.temp_offset = cfg["bosch_toff"] | 0.0f;
 
-    sensor_pt s;
-    std::string_view lbl;
-    if (v[T_type].is<const char*>())
-      lbl = v[T_type].as<const char*>();
-    else{
-      LOGW(T_sensors, println, "wrong sensor type!");
-      continue;
-    }
+    _sht.enabled = cfg["sht_enabled"] | false;
+    _sht.model = cfg["sht_model"] | 5;
+    if (_sht.model > 5) _sht.model = 5;
+    _sht.descr = getStr(cfg["sht_descr"], "Комната");
+    _sht.rate = cfg["sht_rate"] | 30;
+    _sht.stream = cfg["sht_stream"] | 0;
+    _sht.temp_offset = cfg["sht_toff"] | 0.0f;
 
-    // go through all known sensors
+    _sgp.enabled = cfg["sgp_enabled"] | false;
+    _sgp.descr = getStr(cfg["sgp_descr"], "воздух");
+    _sgp.rate = cfg["sgp_rate"] | 10;
+    _sgp.stream = cfg["sgp_stream"] | 0;
 
-    // bosch BMx
-    if (std::string_view(lbl).compare(T_Bosch_BMx) == 0){
-      LOGI(T_sensors, printf, "Load: %s\n", T_Bosch_BMx);
-      s = std::make_unique<Sensor_Bosch>(v[P_id] | random());
-    }
-    // SGP30
-    else if (std::string_view(lbl).compare(T_SGP30) == 0){
-      LOGI(T_sensors, printf, "Load: %s\n", T_SGP30);
-      s = std::make_unique<Sensor_SGP>(v[P_id] | random());
-    }
-     // Si70xx / SHT / HTU
-    else if (std::string_view(lbl).compare(T_Si70xx) == 0){
-      LOGI(T_sensors, printf, "Load: %s\n", T_Si70xx);
-      s = std::make_unique<Sensor_SiSHT>(v[P_id] | random());
-    }
-    // RTC bm8563
-    else if (std::string_view(lbl).compare(T_RTC) == 0){
-      LOGI(T_sensors, printf, "Load: %s\n", T_RTC);
-      s = std::make_unique<RTC_Clock>(v[P_id] | random());
-    } else {
-      continue;
-    }
-    
-    // load sensor's configuration
-    s->load_cfg(v);
-    // try to init sensor, if fails - then discard the object
-    if (s->init())
-      _sensors.emplace_back(std::move(s));
-    
+    _rtc_enabled = cfg["rtc_enabled"] | false;
+    _rtc_model = cfg["rtc_model"] | 1;
+    if (_rtc_model < 1 || _rtc_model > 3) _rtc_model = 1;
+    _rtc_descr = getStr(cfg["rtc_descr"], "RTC Clock");
   }
 
+  if (_bosch.rate < 1) _bosch.rate = 1;
+  if (_sht.rate < 1) _sht.rate = 1;
+  if (_sgp.rate < 1) _sgp.rate = 1;
+
+  auto spawn_sensor = [&](const char* type, uint8_t model, const SensorSlot& slot, bool with_model) {
+    if (!slot.enabled) return;
+    sensor_pt s;
+    int32_t id = random();
+    if (!strcmp(type, T_Bosch_BMx))
+      s = std::make_unique<Sensor_Bosch>(id);
+    else if (!strcmp(type, T_SGP30))
+      s = std::make_unique<Sensor_SGP>(id);
+    else if (!strcmp(type, T_Si70xx))
+      s = std::make_unique<Sensor_SiSHT>(id);
+    else
+      return;
+
+    JsonDocument d;
+    JsonObject o = d.to<JsonObject>();
+    o[T_type] = type;
+    o[T_enabled] = true;
+    o[T_descr] = slot.descr;
+    o[T_publish_rate] = slot.rate;
+    o[T_destination] = slot.stream;
+    o["temp_offset"] = slot.temp_offset;
+    if (with_model) o[T_model] = model;
+    s->load_cfg(o);
+    if (s->init())
+      _sensors.emplace_back(std::move(s));
+    else
+      LOGW(T_sensors, printf, "%s init failed\n", type);
+  };
+
+  spawn_sensor(T_Bosch_BMx, 0, _bosch, false);
+  spawn_sensor(T_Si70xx, _sht.model, _sht, true);
+  spawn_sensor(T_SGP30, 0, _sgp, false);
+
+  if (_rtc_enabled) {
+    auto s = std::make_unique<RTC_Clock>(random());
+    JsonDocument d;
+    JsonObject o = d.to<JsonObject>();
+    o[T_type] = T_RTC;
+    o[T_enabled] = true;
+    o[T_model] = _rtc_model;
+    o[T_descr] = _rtc_descr;
+    s->load_cfg(o);
+    if (s->init())
+      _sensors.emplace_back(std::move(s));
+    else
+      LOGW(T_sensors, println, "RTC init failed");
+  }
+}
+
+void SensorManager::generate_cfg(JsonVariant cfg) const {
+  JsonObject o = cfg.to<JsonObject>();
+  o.clear();
+  o["bosch_enabled"] = _bosch.enabled;
+  o["bosch_descr"] = _bosch.descr;
+  o["bosch_rate"] = _bosch.rate;
+  o["bosch_stream"] = _bosch.stream;
+  o["bosch_toff"] = _bosch.temp_offset;
+
+  o["sht_enabled"] = _sht.enabled;
+  o["sht_model"] = _sht.model;
+  o["sht_descr"] = _sht.descr;
+  o["sht_rate"] = _sht.rate;
+  o["sht_stream"] = _sht.stream;
+  o["sht_toff"] = _sht.temp_offset;
+
+  o["sgp_enabled"] = _sgp.enabled;
+  o["sgp_descr"] = _sgp.descr;
+  o["sgp_rate"] = _sgp.rate;
+  o["sgp_stream"] = _sgp.stream;
+
+  o["rtc_enabled"] = _rtc_enabled;
+  o["rtc_model"] = _rtc_model;
+  o["rtc_descr"] = _rtc_descr;
 }
 
 void SensorManager::start(){
@@ -202,7 +298,7 @@ void Sensor_Bosch::load_cfg(JsonVariantConst cfg){
   descr = cfg[T_descr].as<const char*>();
   poll_rate = cfg[T_publish_rate] | SENSOR_UPD_PERIOD;
   scroller_id = cfg[T_destination];
-
+  temp_offset = cfg["temp_offset"] | 0.0f;
 }
 
 bool Sensor_Bosch::init(){
@@ -234,6 +330,7 @@ bool Sensor_Bosch::init(){
 void Sensor_Bosch::poll(){
   //LOGV(T_sensors, println, "BMx poll");
   _bosch.read(pressure, temp, humidity, BME280::TempUnit_Celsius, BME280::PresUnit_torr);
+  temp += temp_offset;
   auto scroller = zookeeper.getModulePtr(T_txtscroll);
 
   // no text destination available
@@ -297,11 +394,44 @@ void Sensor_SiSHT::load_cfg(JsonVariantConst cfg){
   descr = cfg[T_descr].as<const char*>();
   poll_rate = cfg[T_publish_rate] | SENSOR_UPD_PERIOD;
   scroller_id = cfg[T_destination];
-  _sensor_model = cfg[T_model];
+  _sensor_model = cfg[T_model] | 0;
+  temp_offset = cfg["temp_offset"] | 0.0f;
 }
 
 bool Sensor_SiSHT::init(){
   online = false;
+
+  if (_sensor_model == 5){
+    // Auto-detect HTU2x / SHT2x / Si700x / Si701x / Si702x.
+    // 0x40 is shared by HTU2x, SHT2x, Si700x and Si702x; 0x41 is Si701x.
+    _sensor.setType(SI702x_SENSOR);
+    if (_sensor.begin()){
+      uint16_t id = _sensor.readDeviceID();
+      if (id == 21) {
+        _sensor_model = SHT2x_SENSOR;   // SHT2x timings are safe for HTU2x too
+        _sensor.setType(SHT2x_SENSOR);
+      } else {
+        _sensor_model = SI702x_SENSOR;  // Si700x / Si7013 / Si702x at 0x40
+        _sensor.setType(SI702x_SENSOR);
+      }
+      if (_sensor.begin()){
+        LOGI(T_sensors, printf, "Auto-detected HTU/SHT/Si70xx id=%u, model=%u\n", id, _sensor_model);
+        online = true;
+        return true;
+      }
+    }
+    _sensor.setType(SI701x_SENSOR);
+    if (_sensor.begin()){
+      uint16_t id = _sensor.readDeviceID();
+      _sensor_model = SI701x_SENSOR;
+      _sensor.begin();
+      LOGI(T_sensors, printf, "Auto-detected Si701x id=%u\n", id);
+      online = true;
+      return true;
+    }
+    LOGE(T_sensors, println, "HTU/SHT/Si70xx auto-detect failed");
+    return false;
+  }
 
   switch(_sensor_model){
     case 1:
@@ -336,6 +466,7 @@ void Sensor_SiSHT::poll(){
     temp = _sensor.readTemperature(READ_TEMP_AFTER_RH);
   else
     temp = _sensor.readTemperature();
+  temp += temp_offset;
 
   //LOGV(T_sensors, println, "BMx poll");
   auto scroller = zookeeper.getModulePtr(T_txtscroll);

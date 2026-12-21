@@ -92,5 +92,19 @@ static constexpr std::array<const uint8_t*, 25> fonts = {
   u8g2_font_logisoso20_tn
 };
 
+// Pixels that typical glyphs of each font draw below the cursor baseline.
+// Used to keep descenders (y/g, у/д, etc.) inside a bitmap mask whose bottom
+// edge is at canvas_h-1 instead of clipping them by one..four rows.
+static constexpr std::array<int8_t, 25> fonts_bottom_pad = {
+  0, 1, 2, 0, 1, 1, 2, 3, 0, 0, 0, 0, 1,
+  0, 4, 3, 3, 0, 0, 0, 0, 2, 2, 3, 0
+};
+
+inline int fontBaselineY(uint8_t font_index, int canvas_h, int shift_y = 0) {
+  int fi = font_index < fonts_bottom_pad.size() ? font_index : 0;
+  int y = canvas_h - 1 - fonts_bottom_pad[fi] - shift_y;
+  return y < 0 ? 0 : y;
+}
+
 // array of available Adafruit fonts
 //static constexpr std::array<const GFXfont*, 8> fonts = {&FreeSerif9pt8b, &FreeSerifBold9pt8b, &Cooper6pt8b, &Cooper8pt8b, &CrystalNormal8pt8b, &CrystalNormal10pt8b, &Org_01, &TomThumb};

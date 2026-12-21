@@ -104,10 +104,10 @@ public:
 	virtual ~GenericModule(){};
 
 	/**
-	 * @brief load module's config from persistent storage and calls start()
-	 * 
+	 * @brief load module's config from persistent storage and optionally calls start()
+	 * @param activate false = load config only (e.g. for WebUI settings page)
 	 */
-	virtual void load();
+	virtual void load(bool activate = true);
 
 	/**
 	 * @brief save current module's configuration to file
@@ -148,7 +148,7 @@ public:
 	 * @param value preset number to swich to
      * @param keepcurrent - if true, then do not load preset's setting, just change the index and keep current config
 	 */
-	virtual void switchPreset(int32_t value, bool keepcurrent = false){};
+	virtual void switchPreset(int32_t value, bool keepcurrent = false, bool activate = true){};
 
 	/**
 	 * @brief Get the Current Profile Num value
@@ -242,10 +242,10 @@ public:
     GenericModuleProfiles(const char* label) : GenericModule(label, false){}
 
     /**
-     * @brief load module's config from persistent storage and calls start()
+     * @brief load module's config from persistent storage and optionally call start()
      * here it loads last used profile
      */
-    void load() override final { switchPreset(-1); };
+    void load(bool activate = true) override final;
 
     void save() override final;
 
@@ -254,7 +254,7 @@ public:
      * loads profile config from file, if specified argument is <0 or wrong, loads last used profile
      * @param value 
      */
-    void switchPreset(int32_t idx, bool keepcurrent = false) override final;
+    void switchPreset(int32_t idx, bool keepcurrent = false, bool activate = true) override final;
 
     /**
      * @brief Get the Current Profile Num value
@@ -390,7 +390,7 @@ public:
      * @param label 
      * @param idx 
      */
-    void switchPreset(const char* label, int32_t idx);
+    void switchPreset(const char* label, int32_t idx, bool activate = true);
 
     uint32_t profilesAvailable(const char* label) const;
 
@@ -416,7 +416,12 @@ private:
      * @param cfg whether to use a supplied configuration or load from NVS
      * @param persistent if 'true' a spawned module will save supplied configuration to NVS, set this to false if spawning module with cfg FROM NVS to avoid exta writes
      */
-    void _spawn(const char* label);
+    void _spawn(const char* label, bool activate = true);
+
+    /**
+     * @brief find module instance among active and stopped modules
+     */
+    GenericModule* _findModule(const char* label);
 
     /**
      * @brief a callback method for EmbUI to generate modules UI pages

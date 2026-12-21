@@ -36,23 +36,32 @@ EqualizerModule::EqualizerModule() : GenericModule(T_equalizer, true) {
 
 EqualizerModule::~EqualizerModule() {
     stop();
+#if defined(EQUALIZER_MIC) && EQUALIZER_MIC
+    _deinit_i2s();
+    _deinit_adc();
+#endif
 }
 
 void EqualizerModule::load_cfg(JsonVariantConst cfg) {
-    bool pins_changed = false;
+    bool input_changed = false;
+    bool i2s_reinit = false;
+    bool adc_reinit = false;
+    bool was_running = (_task != nullptr) || _attached;
     {
         std::lock_guard<std::mutex> lock(_mtx);
 
+        const uint8_t old_input = _input;
+        const uint8_t old_adc_pin = _adc_pin;
+        const int16_t old_bck = _pin_bck, old_ws = _pin_ws, old_sd = _pin_sd;
+
         const uint8_t input = (uint8_t)(cfg["input"] | _input);
         const uint8_t adc_pin = (uint8_t)(cfg["adc_pin"] | _adc_pin);
-        if (input != _input || adc_pin != _adc_pin) pins_changed = true;
         _input = input ? 1 : 0;
         _adc_pin = (adc_pin >= 1 && adc_pin <= 2) ? adc_pin : 1;
 
         const int16_t bck = (int16_t)(cfg["bck"] | _pin_bck);
         const int16_t ws = (int16_t)(cfg["ws"] | _pin_ws);
         const int16_t sd = (int16_t)(cfg["sd"] | _pin_sd);
-        if (bck != _pin_bck || ws != _pin_ws || sd != _pin_sd) pins_changed = true;
         if (bck >= 0 && bck <= 48) _pin_bck = bck;
         if (ws >= 0 && ws <= 48) _pin_ws = ws;
         if (sd >= 0 && sd <= 48) _pin_sd = sd;
@@ -104,6 +113,15 @@ void EqualizerModule::load_cfg(JsonVariantConst cfg) {
         if (_gap > 4) _gap = 4;
         _alpha = (uint8_t)(cfg["alpha"] | _alpha);
 
+        input_changed = (_input != old_input);
+#if defined(EQUALIZER_MIC) && EQUALIZER_MIC
+        // Handles are cached across input switches and module stop/start.
+        // Re-open only when the pin configuration of an already open input
+        // has actually changed.
+        i2s_reinit = (_rx && (_pin_bck != old_bck || _pin_ws != old_ws || _pin_sd != old_sd));
+        adc_reinit = (_adc && _adc_pin != old_adc_pin);
+#endif
+
         for (int i = 0; i < MAX_BANDS; ++i) {
             _level[i] = 0;
             _peak_level[i] = 0;
@@ -112,12 +130,17 @@ void EqualizerModule::load_cfg(JsonVariantConst cfg) {
         _viz_reset = true;
     }
 
-    if (pins_changed && _task) {
-        stop();
-        start();
+    if (input_changed || i2s_reinit || adc_reinit) {
+        if (was_running)
+            stop();     // stops the task and overlay, keeps input handles alive
+#if defined(EQUALIZER_MIC) && EQUALIZER_MIC
+        if (i2s_reinit) _deinit_i2s();
+        if (adc_reinit) _deinit_adc();
+#endif
+        if (was_running)
+            start();
     }
 }
-
 void EqualizerModule::generate_cfg(JsonVariant cfg) const {
     std::lock_guard<std::mutex> lock(_mtx);
     cfg["input"] = _input;
@@ -175,10 +198,14 @@ bool EqualizerModule::_init_i2s() {
         _rx = nullptr;
         return false;
     }
+    _init_bck = _pin_bck;
+    _init_ws = _pin_ws;
+    _init_sd = _pin_sd;
     return true;
 }
 
 void EqualizerModule::_deinit_i2s() {
+    _init_bck = _init_ws = _init_sd = -1;
     if (!_rx) return;
     i2s_channel_disable(_rx);
     i2s_del_channel(_rx);
@@ -217,10 +244,12 @@ bool EqualizerModule::_init_adc() {
         _adc = nullptr;
         return false;
     }
+    _init_adc_pin = _adc_pin;
     return true;
 }
 
 void EqualizerModule::_deinit_adc() {
+    _init_adc_pin = 0;
     if (!_adc) return;
     adc_continuous_stop(_adc);
     adc_continuous_deinit(_adc);
@@ -262,7 +291,8 @@ void EqualizerModule::_process(const float* samples, size_t n) {
     const float fmax = 7500.0f;
     const float ratio = fmax / fmin;
 
-    std::lock_guard<std::mutex> lock(_mtx);
+    std::unique_lock<std::mutex> lock(_mtx, std::defer_lock);
+    if (!lock.try_lock()) return;
     const float gain = _gain / 8.0f;
     const float release = 0.55f + 0.04f * _decay;
 
@@ -299,14 +329,28 @@ void EqualizerModule::_process(const float* samples, size_t n) {
 
 void EqualizerModule::_run_task() {
     static float samples[FFT_SAMPLES];
+    uint32_t errors = 0;
     while (_run) {
         if (_input == 1) {
-            uint32_t ret = 0;
-            esp_err_t err = adc_continuous_read(_adc, _adc_buf, sizeof(_adc_buf), &ret, 1000);
-            if (err != ESP_OK || ret < 4) {
+            if (!_adc) {
                 vTaskDelay(pdMS_TO_TICKS(20));
                 continue;
             }
+            uint32_t ret = 0;
+            esp_err_t err = adc_continuous_read(_adc, _adc_buf, sizeof(_adc_buf), &ret, 100);
+            if (err != ESP_OK || ret < 4 || ret > sizeof(_adc_buf)) {
+                if (++errors >= 30 && _run) {
+                    // Recover a stalled ADC stream without blocking the UI.
+                    _deinit_adc();
+                    if (_run && !_init_adc())
+                        LOGW(T_equalizer, println, "ADC microphone recovery failed");
+                    errors = 0;
+                    continue;
+                }
+                vTaskDelay(pdMS_TO_TICKS(20));
+                continue;
+            }
+            errors = 0;
             const uint32_t frames = ret / 4;
             auto* p = reinterpret_cast<adc_digi_output_data_t*>(_adc_buf);
             size_t n = 0;
@@ -316,12 +360,28 @@ void EqualizerModule::_run_task() {
             }
             if (n) _process(samples, n);
         } else {
-            size_t bytes = 0;
-            esp_err_t err = i2s_channel_read(_rx, _i2s_buf, sizeof(_i2s_buf), &bytes, 1000);
-            if (err != ESP_OK || bytes < 4) {
+            if (!_rx) {
                 vTaskDelay(pdMS_TO_TICKS(20));
                 continue;
             }
+            size_t bytes = 0;
+            esp_err_t err = i2s_channel_read(_rx, _i2s_buf, sizeof(_i2s_buf), &bytes, 100);
+            if (err != ESP_OK || bytes < 4 || bytes > sizeof(_i2s_buf)) {
+                if (++errors >= 30 && _run) {
+                    // Re-open a stalled INMP441 channel once every ~3 s. This
+                    // clears a wedged DMA queue after long rendering stalls or
+                    // after returning from the ADC input.
+                    LOGW(T_equalizer, println, "I2S microphone timeout, reinitializing");
+                    _deinit_i2s();
+                    if (_run && !_init_i2s())
+                        LOGW(T_equalizer, println, "I2S microphone recovery failed");
+                    errors = 0;
+                    continue;
+                }
+                vTaskDelay(pdMS_TO_TICKS(20));
+                continue;
+            }
+            errors = 0;
             const size_t n = std::min(bytes / sizeof(int32_t), (size_t)FFT_SAMPLES);
             for (size_t i = 0; i < n; ++i)
                 samples[i] = (float)(_i2s_buf[i] >> 8) / 8388608.0f;
@@ -331,7 +391,6 @@ void EqualizerModule::_run_task() {
     _task = nullptr;
     vTaskDelete(nullptr);
 }
-
 void EqualizerModule::_task_entry(void* arg) {
     static_cast<EqualizerModule*>(arg)->_run_task();
 }
@@ -377,25 +436,24 @@ void EqualizerModule::start() {
 
 void EqualizerModule::stop() {
     _run = false;
-    for (int i = 0; i < 20 && _task; ++i)
-        vTaskDelay(pdMS_TO_TICKS(100));
+    for (int i = 0; i < 200 && _task; ++i)
+        vTaskDelay(pdMS_TO_TICKS(10));
     if (_task) {
+        LOGW(T_equalizer, println, "microphone task did not stop in time");
         vTaskDelete(_task);
         _task = nullptr;
     }
 
-    #if defined(EQUALIZER_MIC) && EQUALIZER_MIC
-    _deinit_i2s();
-    _deinit_adc();
-    #endif
-
+    // Keep I2S/ADC handles open across stop/start. Re-initializing ADC
+    // continuous mode while FM6373 LCD_CAM is streaming visibly breaks panel
+    // sync; handles are released only when pins/input are reconfigured or on
+    // module destruction.
     if (_attached) {
         display.detachOverlay(_cb.id);
         _attached = false;
     }
     LOGI(T_equalizer, println, "equalizer overlay detached");
 }
-
 // ----------------- Classic 32-band EQ (upstream style 0) -----------------
 void EqualizerModule::_draw_classic(LedFB_GFX* gfx) {
     const int x0 = _x, y0 = _y, w = _w, h = _h;
@@ -792,7 +850,8 @@ void EqualizerModule::_draw_scope(LedFB_GFX* gfx, uint32_t serial, float dt, boo
 void EqualizerModule::_draw(LedFB_GFX* gfx) {
     if (!gfx) return;
 
-    std::lock_guard<std::mutex> lock(_mtx);
+    std::unique_lock<std::mutex> lock(_mtx, std::defer_lock);
+    if (!lock.try_lock()) return;
     uint32_t now = millis();
     uint32_t dt_ms = now - _last_frame_ms;
     float dt = dt_ms / 1000.0f;

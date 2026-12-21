@@ -5,6 +5,7 @@
 #include "log.h"
 #include "fonts.h"
 #include "EmbUI.h"
+#include "effects_types.h"
 
 static constexpr const char* T_tc_x     = "x";
 static constexpr const char* T_tc_y     = "y";
@@ -17,6 +18,8 @@ static constexpr const char* T_tc_date_font = "date_font";
 static constexpr const char* T_tc_date_color= "date_color";
 static constexpr const char* T_tc_date_x    = "date_x";
 static constexpr const char* T_tc_date_y    = "date_y";
+static constexpr const char* T_tc_date_xoff = "date_xoff";
+static constexpr const char* T_tc_date_yoff = "date_yoff";
 static constexpr const char* T_tc_date_mon  = "date_mon";
 static constexpr const char* T_tc_date_w    = "date_w";
 static constexpr const char* T_tc_date_h    = "date_h";
@@ -66,6 +69,10 @@ void TetrisClockModule::start(){
     _state.started = false;
     display.attachOverlay(_cb);
     _attached = true;
+    // The overlay only draws the clock blocks and date; start with the empty
+    // effect behind it so no unrelated animation mixes into the screen.
+    uint32_t eff = e2int(effect_t::empty);
+    EVT_POST_DATA(LAMP_SET_EVENTS, e2int(evt::lamp_t::effSwitchTo), &eff, sizeof(eff));
     LOGI(T_tetrisclock, println, "Tetris clock overlay attached");
 }
 
@@ -90,6 +97,8 @@ void TetrisClockModule::load_cfg(JsonVariantConst cfg){
     _date_color = cfg[T_tc_date_color] | 0xFFFF;
     _date_x = cfg[T_tc_date_x] | 0;
     _date_y = cfg[T_tc_date_y] | 52;
+    _date_xoff = cfg[T_tc_date_xoff] | 0;
+    _date_yoff = cfg[T_tc_date_yoff] | 0;
     _date_mon_full = (cfg[T_tc_date_mon] | 1) != 0;
     _date_w = cfg[T_tc_date_w] | 128;
     _date_h = cfg[T_tc_date_h] | 8;
@@ -117,6 +126,8 @@ void TetrisClockModule::generate_cfg(JsonVariant cfg) const {
     cfg[T_tc_date_color] = _date_color;
     cfg[T_tc_date_x] = _date_x;
     cfg[T_tc_date_y] = _date_y;
+    cfg[T_tc_date_xoff] = _date_xoff;
+    cfg[T_tc_date_yoff] = _date_yoff;
     cfg[T_tc_date_mon] = _date_mon_full ? 1 : 0;
     cfg[T_tc_date_w] = _date_w;
     cfg[T_tc_date_h] = _date_h;
@@ -148,7 +159,7 @@ void TetrisClockModule::_draw(LedFB_GFX *gfx){
 
         _date_mask->fillScreen(0);
         _date_mask->setFont(fonts[fi]);
-        _date_mask->setCursor(0, _date_h - 1);
+        _date_mask->setCursor(_date_xoff, fontBaselineY(fi, _date_h, _date_yoff));
         _date_mask->print(buf);
 
         gfx->drawBitmap_bgfade(_date_x, _date_y, _date_mask->getFramebuffer(), _date_w, _date_h, _date_color, _date_alpha);

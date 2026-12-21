@@ -72,6 +72,8 @@ class ModWeatherSource : public GenericModuleProfiles, public Task {
 
   // formatting
   bool _show_sunrise;
+  bool _show_icon{false};      // send forecast icon to text overlay
+  uint8_t _icon_stream{0};     // text scroll stream id for icon
 
   WeatherCfg _weathercfg;
 

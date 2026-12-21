@@ -42,12 +42,47 @@
 #include "modules/pixelclock/weather/weather.h"
 #include "HTTPClient.h"
 #include <MD5Builder.h>
+#include <math.h>
 #include "EmbUI.h"
 #include "log.h"
 
 #define DEF_WEATHER_RETRY       5000
 
 static constexpr const char* T_sunrise = "sunrise";
+
+// 16x16 weather/moon glyph codes are ASCII positions 0x20..0x3C in
+// u8g2_font_unifont_t_weather. Moon phase views are 0x21..0x28:
+// full, waning gibbous, last quarter, waning crescent,
+// new, waxing crescent, first quarter, waxing gibbous.
+static uint8_t moonPhaseGlyph(time_t t){
+  // Reference new moon: 2000-01-06 18:14 UTC
+  constexpr double synodic_days = 29.530588853;
+  double phase = fmod(((double)t - 947182440.0) / (synodic_days * 86400.0), 1.0);
+  if (phase < 0) phase += 1.0;
+  static const uint8_t phase_glyphs[8] = {0x25, 0x26, 0x27, 0x28, 0x21, 0x22, 0x23, 0x24};
+  int idx = ((int)floor(phase * 8.0 + 0.5)) & 7;
+  return phase_glyphs[idx];
+}
+
+static uint8_t weatherGlyphForOwm(int id, bool night, time_t t){
+  if (id >= 200 && id < 300) return 0x3A;      // thunderstorm
+  if (id >= 300 && id < 400) return 0x37;      // drizzle
+  if (id >= 500 && id < 600) return 0x38;      // rain
+  if (id >= 600 && id < 700) return 0x39;      // snow
+  if (id >= 700 && id < 800) {
+    if (id == 781) return 0x3C;                // tornado
+    return 0x3B;                               // fog / haze / wind
+  }
+  if (id == 800) {
+    if (night) return moonPhaseGlyph(t);
+    return 0x2E;                               // clear sun
+  }
+  if (id == 801 || id == 802) {
+    if (night) return moonPhaseGlyph(t);
+    return 0x34;                               // sun behind cloud
+  }
+  return 0x36;                                 // overcast cloud
+}
 
 
 ModWeatherSource::ModWeatherSource() : GenericModuleProfiles(T_weather), _msg_id(random()){
@@ -186,6 +221,75 @@ void ModWeatherSource::_getOpenWeather(){
   TextMessage m2(std::move(pogoda), _repeat_cnt, _repeat_interval, 0, _msg_id);
   static_cast<ModTextDisplay*>(scroller)->updateMSG(std::move(m2), _scroller_id);
 
+  // Forecast icon for the next 12 hours (16x16 Unifont weather/moon glyph)
+  if (_show_icon){
+    time_t now_t = time(nullptr);
+    bool time_ok = now_t >= 1700000000;
+    time_t target = time_ok ? now_t + 12 * 3600 : 0;
+    int chosen_id = doc["weather"][0]["id"] | 800;
+    bool chosen_night = false;
+    time_t chosen_time = time_ok ? target : now_t;
+    bool have_fc = false;
+
+    String furl;
+    furl.reserve(128);
+    furl += "http://api.openweathermap.org/data/2.5/forecast?units=metric&lang=ru&id=";
+    furl += _weathercfg.city_id;
+    furl += "&APPID=";
+    furl += _weathercfg.apikey.c_str();
+
+    HTTPClient fhttp;
+    fhttp.setTimeout(8000);
+    if (fhttp.begin(furl)){
+      int fcode = fhttp.GET();
+      if (fcode == HTTP_CODE_OK){
+        JsonDocument filt;
+        JsonObject fl = filt.to<JsonObject>();
+        fl["list"][0]["dt"] = true;
+        fl["list"][0]["weather"][0]["id"] = true;
+        fl["list"][0]["sys"]["pod"] = true;
+        JsonDocument fdoc;
+        if (deserializeJson(fdoc, *fhttp.getStreamPtr(), DeserializationOption::Filter(filt)) == DeserializationError::Ok){
+          long long best = 0;
+          for (JsonObject e : fdoc["list"].as<JsonArray>()){
+            time_t dt = (time_t)(e["dt"] | 0LL);
+            int owm = e["weather"][0]["id"] | 800;
+            const char* pod = e["sys"]["pod"] | "d";
+            long long d = (long long)dt - (long long)target;
+            if (d < 0) d = -d;
+            if (!have_fc || d < best){
+              best = d;
+              chosen_id = owm;
+              chosen_night = (pod && *pod == 'n');
+              chosen_time = time_ok ? target : (dt ? dt : now_t);
+              have_fc = true;
+            }
+          }
+        }
+      }
+      fhttp.end();
+    }
+
+    if (!have_fc){
+      // Fallback: use current conditions and day/night from sunrise/sunset
+      chosen_id = doc["weather"][0]["id"] | 800;
+      time_t rise = (time_t)(doc["sys"]["sunrise"] | 0LL);
+      time_t set  = (time_t)(doc["sys"]["sunset"] | 0LL);
+      if (time_ok && rise > 0 && set > rise)
+        chosen_night = (now_t < rise || now_t >= set);
+    }
+
+    uint8_t glyph = weatherGlyphForOwm(chosen_id, chosen_night, chosen_time);
+    TextMessage im;
+    im.icon = glyph;
+    im.msg = " ";
+    im.cnt = -1;
+    im.interval = 0;
+    im.duration = -1;
+    im.id = _msg_id ^ 0x49434F4Eu;
+    static_cast<ModTextDisplay*>(scroller)->updateMSG(std::move(im), _icon_stream);
+  }
+
   // reset update timer
   _weathercfg.retry = false;
   setInterval(_weathercfg.refresh);
@@ -207,6 +311,11 @@ void ModWeatherSource::load_cfg(JsonVariantConst cfg){
 
   // formatting
   _show_sunrise = cfg[T_sunrise];
+  _show_icon = cfg["show_icon"] | _show_icon;
+  int ics = cfg["icon_stream"] | _icon_stream;
+  if (ics < 0) ics = 0;
+  if (ics > 255) ics = 255;
+  _icon_stream = (uint8_t)ics;
 
   // weather update
   weatherSettingsChanged();
@@ -229,6 +338,8 @@ void ModWeatherSource::generate_cfg(JsonVariant cfg) const {
 
   // formatting
   cfg[T_sunrise] = _show_sunrise;
+  cfg["show_icon"] = _show_icon;
+  cfg["icon_stream"] = _icon_stream;
 }
 
 

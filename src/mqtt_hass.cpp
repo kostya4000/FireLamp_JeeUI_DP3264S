@@ -778,7 +778,6 @@ void _process_pending() {
         case CmdType::lcurve: {
             luma::curve c = static_cast<luma::curve>(cmd.val);
             myLamp.setLumaCurve(c);
-            myLamp.effwrkr.setLumaCurve(c);
             break;
         }
         case CmdType::eff_ctrl:

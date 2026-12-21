@@ -5191,6 +5191,12 @@ void EffectTetrisClock::setControl(size_t idx, int32_t value){
     case 1:
       scale = constrain(value, 0, 8);
       break;
+    case 2:
+      pos_x = (int16_t)constrain(value, -64, 64);
+      break;
+    case 3:
+      pos_y = (int16_t)constrain(value, -64, 64);
+      break;
     default:
       EffectCalc::setControl(idx, value);
   }
@@ -5203,6 +5209,6 @@ bool EffectTetrisClock::run(){
 
   TetrisClock::update(_state, t, millis(), (uint8_t)constrain(speed, 1, 10));
   fb->clear();
-  TetrisClock::draw_fb(fb, _state, t, 0, 0, (uint8_t)constrain(scale, 0, 8));
+  TetrisClock::draw_fb(fb, _state, t, pos_x, pos_y, (uint8_t)constrain(scale, 0, 8));
   return true;
 }

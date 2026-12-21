@@ -58,6 +58,12 @@ static constexpr const char* A_set_mod_txtscroll_profile_apply = "set_mod_txtscr
 static constexpr const char* A_set_mod_txtscroll_profile_save = "set_mod_txtscroll_profile_save";
 
 
+static volatile bool s_textq_suppressed = false;
+
+void textqSetSuppressed(bool suppress){
+  s_textq_suppressed = suppress;
+}
+
 // *** Running Text overlay 
 
 TextQRenderer::TextQRenderer(){
@@ -161,6 +167,14 @@ void TextQRenderer::updateMSG(TextMessage&& msg, bool enqueue){
       return;
     }
   }
+  // The message may already be the active one (e.g. a static weather icon
+  // with duration < 0 never returns to the queue). Re-queue it for immediate
+  // reload so the new glyph is rendered on the next frame.
+  if (current_msg && current_msg->id == msg.id){
+    msg_pool.emplace_front(std::make_shared<TextMessage>(std::move(msg)));
+    load_next = true;
+    return;
+  }
   // no messages found
   if (enqueue)
     enqueueMSG(std::move(msg));
@@ -183,6 +197,7 @@ void TextQRenderer::requeue_counter(){
 
 // Text scroller
 void TextQScroller::render(LedFB_GFX *gfx){
+  if (s_textq_suppressed) return;
   // check if new message must be loaded and we have anything to display
   if (load_next && !load_next_msg()) return;
 
@@ -286,9 +301,15 @@ bool TextQStatic::load_next_msg(){
     // set time when we started rendering new string, we will reuse it later to find how long we've been scrolling it
     current_msg->last_displayed = millis();
 
-    // find text bounds
-    int16_t px, py;
-    textmask->getTextBounds(current_msg->msg.c_str(), 0, bitmapcfg.h, &px, &py, &_w, &_h);
+    if (current_msg->icon){
+      // 16x16 weather/moon glyph from u8g2_font_unifont_t_weather
+      _w = 16;
+      _h = 16;
+    } else {
+      // find text bounds
+      int16_t px, py;
+      textmask->getTextBounds(current_msg->msg.c_str(), 0, bitmapcfg.h, &px, &py, &_w, &_h);
+    }
 
     // since this a static text then we can draw it on canvas once on load, then only render final bitmap in render() method
     _draw_text_on_canvas();
@@ -297,16 +318,20 @@ bool TextQStatic::load_next_msg(){
 }
 
 void TextQStatic::render(LedFB_GFX *gfx){
+  if (s_textq_suppressed) return;
   // check if new message must be loaded and we have anything to display
   if (load_next && !load_next_msg()) return;
 
   // check how long the text is being displayed already
-  auto duration = millis() - current_msg->last_displayed;
-  if (duration >= 1000 * (current_msg->duration > 0 ? current_msg->duration : TEXTQSTATIC_DEF_DISPLAY_TIME_SEC) ){
-    // message display timer has expired
-    // requeue or discard message
-    requeue_counter();
-    return;
+  // duration < 0 means "show forever until updated" (weather icon)
+  if (current_msg->duration >= 0) {
+    auto duration = millis() - current_msg->last_displayed;
+    if (duration >= 1000 * (current_msg->duration > 0 ? current_msg->duration : TEXTQSTATIC_DEF_DISPLAY_TIME_SEC) ){
+      // message display timer has expired
+      // requeue or discard message
+      requeue_counter();
+      return;
+    }
   }
 
   // if canvas can't be locked, skip this run
@@ -332,19 +357,37 @@ void TextQStatic::_draw_text_on_canvas(){
   }
 
   // vertical alignment
-  if (_v_align == 0){         // middle
+  if (current_msg->icon){
+    // u8g2_font_unifont_t_weather glyphs are 14..16 px high with baseline
+    // reference ascent 14 (y_offset -2). Align their top edge inside the mask.
+    int top;
+    if (_v_align == 0)
+      top = (bitmapcfg.h - 16) / 2;
+    else if (_v_align < 0)
+      top = abs(_v_align);
+    else
+      top = bitmapcfg.h - 16 - _v_align;
+    y = top + 14;
+  } else if (_v_align == 0){         // middle
     y = bitmapcfg.h / 2 + _h /  2;
-  } else if (_h_align < 0){   // justify top
-    y = abs(_h_align) + _h;
+  } else if (_v_align < 0){   // justify top
+    y = abs(_v_align) + _h;
   } else {                    // justify bottom
-    y = bitmapcfg.h + _h_align;
+    y = bitmapcfg.h - _v_align;
   }
-
-  textmask->setCursor(x, y);
 
   std::lock_guard<std::mutex> lock(mtx);
   textmask->fillScreen(0);
-  textmask->print(current_msg->msg.c_str());
+  if (current_msg->icon){
+    textmask->setFont(u8g2_font_unifont_t_weather);
+    textmask->setCursor(x, y);
+    char ch = (char)current_msg->icon;
+    textmask->print(ch);
+  } else {
+    textmask->setFont(fonts.at(bitmapcfg.font_index));
+    textmask->setCursor(x, y);
+    textmask->print(current_msg->msg.c_str());
+  }
 }
 
 void TextQStatic::load_cfg(JsonVariantConst cfg){

@@ -189,7 +189,12 @@ void ClockModule::load_cfg(JsonVariantConst cfg){
 
   redraw = true;
 
-  // switch effect if defined
+  // apply configured effect immediately if the module is already running
+  if (_started)
+    _apply_effect();
+}
+
+void ClockModule::_apply_effect(){
   if (clk.eff_num > -1)
     EVT_POST_DATA(LAMP_SET_EVENTS, e2int(evt::lamp_t::effSwitchTo), &clk.eff_num, sizeof(clk.eff_num));
 }
@@ -271,7 +276,7 @@ void ClockModule::_print_clock(std::tm *tm){
   _textmask_clk->setFont(fonts[clk.font_index]);
 
   //_textmask_clk->getTextBounds(result, clk.x, clk.y, &x, &y, &w, &h);
-  _textmask_clk->setCursor(clk.baseline_shift_x, clk.h - clk.baseline_shift_y);
+  _textmask_clk->setCursor(clk.baseline_shift_x, fontBaselineY(clk.font_index, clk.h, clk.baseline_shift_y));
 
   _textmask_clk->print(result);
 
@@ -353,7 +358,7 @@ void ClockModule::_print_date(std::tm *tm){
     if (!(fidx == 0 || fidx == 1 || fidx == 2 || fidx == 20)) fidx = 0;
   }
   _textmask_date->setFont(fonts[fidx]);
-  _textmask_date->setCursor(date.baseline_shift_x, date.h - date.baseline_shift_y);
+  _textmask_date->setCursor(date.baseline_shift_x, fontBaselineY(fidx, date.h, date.baseline_shift_y));
 
   _textmask_date->print(result);
   //LOGD(T_Module, printf, "Date: %s, font:%u, clr:%u, bounds: %d %d %u %u\n", result, date.font_index, date.color, x, y, date.maxW, h);
@@ -389,6 +394,7 @@ void ClockModule::start(){
   LOGI(T_clock, println, "clock module started");
   if (_lamp_on)
     _resume();
+  _apply_effect();
   // request lamp's status to discover it's power state
   EVT_POST(LAMP_GET_EVENTS, e2int(evt::lamp_t::pwr));
 }

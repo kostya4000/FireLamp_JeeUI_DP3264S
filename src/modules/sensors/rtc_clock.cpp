@@ -76,7 +76,8 @@ void RTC_Clock::load_cfg(JsonVariantConst cfg){
 }
 
 bool RTC_Clock::init(){
-  online =_rtc->init();
+  if (!_rtc) return false;
+  online = _rtc->init();
 
   if (online){
     _init_from_utc_rtc();
@@ -107,7 +108,7 @@ void RTC_Clock::_init_from_utc_rtc(){
 }
 
 void RTC_Clock::_set_rtc_to_utc(){
-  if (!online) return;
+  if (!online || !_rtc) return;
 
   std::time_t t{std::time({})};
   // update RTC to UTC time

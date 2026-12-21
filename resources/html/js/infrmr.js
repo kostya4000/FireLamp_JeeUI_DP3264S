@@ -306,6 +306,52 @@ function txtscroller_save_profile_form(e, id, arg){
   ws.send_post(id, data);
 }
 
+// ---- Module settings backup / restore (JSON) ----
+async function modcfg_export_json(event, arg, id){
+  try {
+    const resp = await fetch('/api/modules/export');
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    const blob = await resp.blob();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'firelamp_modules.json';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  } catch (err) {
+    alert('Ошибка экспорта настроек: ' + err);
+  }
+}
+
+function modcfg_import_json(event, arg, id){
+  const inp = document.createElement('input');
+  inp.type = 'file';
+  inp.accept = '.json,application/json';
+  inp.onchange = async () => {
+    const f = inp.files && inp.files[0];
+    if (!f) return;
+    try {
+      const text = await f.text();
+      const resp = await fetch('/api/modules/import', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: text
+      });
+      const res = await resp.json();
+      if (res.success) {
+        alert('Настройки модулей импортированы (' + res.files + ' файлов). Перезагрузка...');
+        setTimeout(() => { fetch('/restart'); }, 800);
+      } else {
+        alert('Ошибка импорта настроек модулей');
+      }
+    } catch (err) {
+      alert('Ошибка импорта настроек: ' + err);
+    }
+  };
+  inp.click();
+}
+
 // add our fuction to custom funcs that could be called for js_func frames
 customFuncs["alarm_items_load"] = alarm_items_load
 customFuncs["alarm_item_set"] = alarm_item_set
@@ -317,6 +363,8 @@ customFuncs["txtscroller_mk_page_edit_stream"] = txtscroller_mk_page_edit_stream
 customFuncs["txtscroller_edit_profile"] = txtscroller_edit_profile
 customFuncs["txtscroller_load_profile_form"] = txtscroller_load_profile_form
 customFuncs["txtscroller_save_profile_form"] = txtscroller_save_profile_form
+customFuncs["modcfg_export_json"] = modcfg_export_json
+customFuncs["modcfg_import_json"] = modcfg_import_json
 
 // load Informer's App UIData
 window.addEventListener("load", async function(ev){

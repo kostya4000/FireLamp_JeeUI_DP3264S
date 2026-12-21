@@ -434,8 +434,13 @@ private:
 
 public:
     explicit FM6373_DisplayEngine(const Pins &pins) : _p(pins) {
+#if defined(ARDUINO_HUIDU_HD_WF2) || defined(ARDUINO_HUIDU_HD_WF4) || defined(ARDUINO_HUIDU_HD_WFX)
+        const uint32_t max_pclk = 3200000;
+#else
+        const uint32_t max_pclk = 4200000;
+#endif
         if (_p.pclk < 400000)  _p.pclk = 400000;
-        if (_p.pclk > 8000000) _p.pclk = 8000000;
+        if (_p.pclk > max_pclk) _p.pclk = max_pclk;
 
         canvas = std::make_shared<PixelDataBuffer<CRGB>>((size_t)W * H);
 #ifdef FM6373_FPS_DEBUG

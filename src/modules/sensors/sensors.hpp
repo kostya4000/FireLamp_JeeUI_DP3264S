@@ -48,6 +48,9 @@ protected:
   // sensor's mnemonic description, i.e. "room", "outdoor" etc...
   std::string descr;
 
+  // manual temperature correction in Celsius
+  float temp_offset{0.0f};
+
   // textq receiver
   uint8_t scroller_id;
   const uint32_t message_id;
@@ -114,13 +117,25 @@ protected:
  */
 class SensorManager : public GenericModule, public Task {
 private:
+  struct SensorSlot {
+    bool enabled{false};
+    uint8_t model{0};
+    float temp_offset{0.0f};
+    String descr;
+    uint32_t rate{10};
+    uint8_t stream{0};
+  };
+
   // i2c bus
   int _i2c_scl{-1}, _i2c_sda{-1};
 
-  /**
-   * @brief poll each sensor in a pool
-   * 
-   */
+  SensorSlot _bosch;
+  SensorSlot _sht;
+  SensorSlot _sgp;
+  bool _rtc_enabled{false};
+  uint8_t _rtc_model{1};        // rtc_chip_t: 1=BM8563, 2=DS32xx, 3=DS1307
+  String _rtc_descr{"RTC Clock"};
+
   void _poll_sensors();
 
 public:
@@ -129,7 +144,7 @@ public:
   
 
   // pack class configuration into JsonObject
-  void generate_cfg(JsonVariant cfg) const override {};
+  void generate_cfg(JsonVariant cfg) const override;
 
   // load class configuration from JsonObject
   void load_cfg(JsonVariantConst cfg) override;

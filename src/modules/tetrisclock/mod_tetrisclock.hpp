@@ -22,6 +22,7 @@ class TetrisClockModule : public GenericModule {
     uint8_t _date_font{0};
     uint16_t _date_color{0xFFFF};
     int16_t _date_x{0}, _date_y{52};
+    int16_t _date_xoff{0}, _date_yoff{0};   // text cursor offset inside the date mask
     uint8_t _date_w{128}, _date_h{8}, _date_alpha{128};
     bool _date_mon_full{true};
     std::unique_ptr<Arduino_Canvas_Mono> _date_mask;

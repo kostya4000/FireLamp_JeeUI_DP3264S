@@ -31,6 +31,7 @@ class PixelClockModule : public GenericModule {
     int16_t _cycle_clk_dx{0};   // Cycle All Styles scene shift
     int16_t _cycle_clk_dy{0};
     uint16_t _cycle_seconds{300}; // Cycle All Styles: seconds per style
+    bool _disable_txtscroll{false}; // suppress TextScroll overlays while PixelClock is active
 
     std::mutex _mtx;
     overlay_cb_t _cb{};

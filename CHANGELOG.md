@@ -1,5 +1,24 @@
 # Change Log
 
+## 4.2.39
+ - Huidu/FM6373: clamp PCLK to 3.2 MHz on Huidu (4.2 MHz on S3); start LCD_CAM
+   before Wi-Fi for all HUB75 drivers; Huidu build uses `flash_mode: dio`
+   without `BOARD_HAS_PSRAM`; generic HUB75 driver uses read pin defaults
+ - equalizer: cache I2S/ADC handles across stop/start, `try_lock` rendering,
+   100 ms read timeouts and automatic stalled-input recovery; do not start
+   inactive modules when opening settings or exporting configs
+ - luma curve fix from upstream (brightness no longer drops to 2)
+ - tetris effect: position X/Y controls; tetris module starts with empty effect,
+   date text X/Y offsets and per-font baseline padding; combined manifest is
+   embedded in firmware so new controls survive app-only OTA
+ - clock module re-applies configured effect on start; PixelClock option
+   `disable_txtscroll` suppresses text overlays
+ - local sensors/RTC UI: enable checkboxes for each sensor/RTC, model selector
+   (BM8563/DS32xx/DS1307, HTU/SHT/Si70xx auto-detect), temperature correction
+ - module settings export/import JSON (including Now Playing NVS state)
+ - OpenWeatherMap forecast icon (12h ahead, 16x16 U8g2 weather glyphs, moon
+   phases) for text overlay streams
+
 ## 4.2.7
  - fix DP3264S: start the display after Wi-Fi again, as in 4.2.5; starting the
    bit-bang DP3264S driver before the Wi-Fi/PHY stack caused the left half of

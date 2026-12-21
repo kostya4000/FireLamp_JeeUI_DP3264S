@@ -60,6 +60,7 @@ public:
 class EffectTetrisClock : public EffectCalc {
 private:
     TetrisClock::State _state{};
+    int16_t pos_x{0}, pos_y{0};
     void load() override;
     void setControl(size_t idx, int32_t value) override;
 public:

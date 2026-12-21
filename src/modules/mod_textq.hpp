@@ -74,6 +74,10 @@ struct TextMessage {
   // unique message id, if 0 - then not a unique message
   uint32_t id;
 
+  // optional 16x16 weather glyph code from u8g2_font_unifont_t_weather
+  // (0 = normal text message; otherwise ASCII glyph index 0x20..0x3C)
+  uint8_t icon{0};
+
   // last displayed time (counted in millis())
   uint32_t last_displayed{0};
   TextMessage() = default;
@@ -212,6 +216,10 @@ private:
   void _draw_text_on_canvas();
 };
 
+
+// Suppress all text-scroll/static-text overlays while a full-screen clock
+// module requests it (e.g. PixelClock option "disable text scroll").
+void textqSetSuppressed(bool suppress);
 
 /**
  * @brief Pluggable module - holds a container for various text queue renderers

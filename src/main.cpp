@@ -57,15 +57,20 @@ void led_fb_setup();
 // before the Wi-Fi/PHY stack.
 static bool display_needs_early_start() {
     File f = LittleFS.open("/display.json", "r");
-    if (!f) return false;
+    // Missing/broken config falls back to the DP3264S DMA panel, which also
+    // needs LCD_CAM initialized before the Wi-Fi/PHY stack.
+    if (!f) return true;
     JsonDocument doc;
     DeserializationError err = deserializeJson(doc, f);
     f.close();
-    if (err) return false;
-    const int drv = doc["hub75"]["driver"] | -1;
-    // All DMA backends need LCD_CAM initialised before the Wi-Fi/PHY stack.
-    // Driver 6 is the removed bit-bang ID; it is migrated to DMA at start.
-    return drv == 6 || drv == 7 || drv == 8 || drv == 9;
+    if (err) return true;
+    // Every HUB75 backend (universal I2S DMA drivers 0..5 as well as
+    // FM6373/DP3264S drivers 6..9) drives the panel through LCD_CAM/GDMA and
+    // must be initialized before Wi-Fi/PHY on ESP32-S3.
+    const JsonVariantConst dtype = doc["dtype"];
+    if (dtype.is<int>())
+        return dtype.as<int>() == 1;
+    return !doc["hub75"].isNull();
 }
 
 

@@ -102,6 +102,21 @@ def embed_resources():
         for f in static_files:
             print_hdr_data(f, f_hdr)
 
+    # Firmware-embedded effect controls manifest. Devices updated over OTA
+    # keep their old LittleFS /eff/controls.json, which would otherwise miss
+    # newly added effects/controls (e.g. Tetris scale/position).
+    import json as _json
+    try:
+        with open('data/eff/controls.json', 'r', encoding='utf-8') as fc:
+            manifest = _json.dumps(_json.load(fc), ensure_ascii=False, separators=(',', ':'))
+        with open(outdir + 'eff_controls.h', 'wt', encoding='utf-8') as fh:
+            fh.write('// generated from data/eff/controls.json\n')
+            fh.write('static const char kEffControlsManifest[] = R"FLJSON(\n')
+            fh.write(manifest)
+            fh.write('\n)FLJSON";\n')
+    except Exception as e:
+        print('failed to embed effect controls manifest:', e)
+
 
 
 #env.AddPreAction("${BUILD_DIR}/src/http.cpp.o", testme)

@@ -9,6 +9,7 @@
 #include "config/config.h"
 #include "clocks/clock_globals.h"
 #include "display/display.h"
+#include "../mod_textq.hpp"
 
 // Integration globals defined in pixelclock_globals.cpp
 extern Settings settings;
@@ -37,6 +38,8 @@ void PixelClockModule::start() {
     display.attachOverlay(_cb);
     _attached = true;
     _reset_requested = true;
+    if (_attached)
+        textqSetSuppressed(_disable_txtscroll);
     LOGI(T_pixelclock, println, "pixel clock overlay attached");
 }
 
@@ -47,6 +50,7 @@ void PixelClockModule::stop() {
         display.detachOverlay(_cb.id);
         _attached = false;
     }
+    textqSetSuppressed(false);
     LOGI(T_pixelclock, println, "pixel clock overlay detached");
 }
 
@@ -101,6 +105,9 @@ void PixelClockModule::load_cfg(JsonVariantConst cfg) {
     if (cs < 5) cs = 5;
     if (cs > 3600) cs = 3600;
     _cycle_seconds = (uint16_t)cs;
+    _disable_txtscroll = cfg["disable_txtscroll"] | _disable_txtscroll;
+    if (_attached)
+        textqSetSuppressed(_disable_txtscroll);
 
     settings.clockStyle = _style;
     settings.use24Hour = _use24h;
@@ -157,6 +164,7 @@ void PixelClockModule::generate_cfg(JsonVariant cfg) const {
     cfg["cycle_clk_dx"] = _cycle_clk_dx;
     cfg["cycle_clk_dy"] = _cycle_clk_dy;
     cfg["cycle_seconds"] = _cycle_seconds;
+    cfg["disable_txtscroll"] = _disable_txtscroll;
 }
 
 void PixelClockModule::_draw(LedFB_GFX* gfx) {

@@ -43,6 +43,7 @@ JeeUI2 lib used under MIT License Copyright (c) 2019 Marsel Akhkamov
 #include "display.hpp"
 #include "templates.hpp"
 #include "log.h"
+#include "../embed/eff_controls.h"
 
 #ifndef MAX_FPS
 #define MAX_FPS               (50U)                   // Максимальное число обсчитываемых и выводимых кадров в секунду
@@ -189,16 +190,15 @@ bool EffConfiguration::loadEffconfig(effect_t effid){
 bool EffConfiguration::_load_manifest(){
   _controls.clear();
 
-  // load controls schema from manifest config
-  // make a filter document
-  JsonDocument filter;
-  filter[EffectsListItem_t::getLbl(_eid)] = true;
+  // Load controls schema from the firmware-embedded manifest. Using the
+  // embedded copy (instead of /eff/controls.json from LittleFS) guarantees
+  // that newly added effects and controls work after an app-only OTA update
+  // on devices with an older filesystem.
   JsonDocument doc;
-
-  DeserializationError error = embuifs::deserializeFileWFilter(doc, effects_controls_manifest_file, filter);
+  DeserializationError error = deserializeJson(doc, kEffControlsManifest);
 
   if (error){
-    LOGW(T_EffCfg, printf, "can't load manifest for eff:%s, err:%s\n", EffectsListItem_t::getLbl(_eid), error.c_str());
+    LOGW(T_EffCfg, printf, "can't parse embedded manifest for eff:%s, err:%s\n", EffectsListItem_t::getLbl(_eid), error.c_str());
     return false;
   }
 
