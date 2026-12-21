@@ -1,5 +1,16 @@
 # Change Log
 
+## 4.2.54
+ - Lunar Clock: selected `text_font` is now applied (built-in 5x8 works in
+   addition to pixel 3x5): date in compact built-in form (`Вт 16.12.26`),
+   phase name/percent, bottom labels, sunrise/sunset times and day length
+   use the built-in font; clock, moon disk, icons and day/night bar stay
+   pixel. Built-in labels shorten to «Длина» where needed.
+ - Removed Tiny Simon 3x7 (Latin) option due to S3 flash size; built-in
+   font list is now pixel 3x5 / built-in 5x8 Cyrillic.
+ - Flash savings: simplified weather icon variants, replaced chevron helpers
+   with font glyphs, removed duplicate time formatting, simplified lunar date.
+
 ## 4.2.53
  - Calendar module: new `Lunar Clock` mode (`mode=1`) alongside the month
    calendar (`mode=0`):

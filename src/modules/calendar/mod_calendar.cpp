@@ -10,7 +10,7 @@
 #include "log.h"
 #include "gfx_helpers.hpp"
 #include "flipclock_draw.hpp"
-#include "fonts.h"
+#include "clib/u8g2.h"
 #include "date_format.hpp"
 #include "EmbUI.h"
 #include "embuifs.hpp"
@@ -257,9 +257,8 @@ static bool hasNonAscii(const char* s){
 // Built-in fonts offered by the module: 0 = 5x8 Cyrillic, 5 = 3x7 Tiny Simon
 // (Latin only). Anything else falls back to the native pixel font.
 static bool builtinCanRender(uint8_t fi, const char* s){
-    if (fi == 0) return true;
-    if (fi == 5) return !hasNonAscii(s);
-    return false;
+    (void)s;
+    return fi == 0;
 }
 
 static void ensureTextMask(std::unique_ptr<Arduino_Canvas_Mono>& mask){
@@ -280,9 +279,9 @@ static bool renderBuiltinText(Arduino_Canvas_Mono* mask, uint8_t fi, const char*
     inkX = 0; inkW = 0;
     if (!mask || !s) return false;
     mask->fillScreen(0);
-    mask->setFont(fonts[fi]);
+    mask->setFont(u8g2_font_5x8_t_cyrillic);
     mask->setTextColor(0xFFFF);
-    mask->setCursor(0, fontBaselineY(fi, TXT_MASK_H));
+    mask->setCursor(0, TXT_MASK_H - 1);
     mask->print(s);
     const uint8_t* fb = mask->getFramebuffer();
     if (!fb) return false;
@@ -336,22 +335,6 @@ static void roundRectOutline(LedFB_GFX* g, int x, int y, int w, int h, int r, ui
         gfxh::px(g, x + 1, y + h - 2, c);
         gfxh::px(g, x + w - 2, y + h - 2, c);
     }
-}
-
-static void drawChevronLeft(LedFB_GFX* g, int x, int y, uint16_t c){
-    gfxh::px(g, x + 2, y, c);
-    gfxh::px(g, x + 1, y + 1, c);
-    gfxh::px(g, x,     y + 2, c);
-    gfxh::px(g, x + 1, y + 3, c);
-    gfxh::px(g, x + 2, y + 4, c);
-}
-
-static void drawChevronRight(LedFB_GFX* g, int x, int y, uint16_t c){
-    gfxh::px(g, x,     y, c);
-    gfxh::px(g, x + 1, y + 1, c);
-    gfxh::px(g, x + 2, y + 2, c);
-    gfxh::px(g, x + 1, y + 3, c);
-    gfxh::px(g, x,     y + 4, c);
 }
 
 // Big clock digit: 5x7 glyph scaled x2 and stretched to 17 px height.
@@ -484,44 +467,25 @@ static void drawBigMoon(LedFB_GFX* g, int cx, int cy, uint16_t c){
 
 // Weather icon in the left box x=2..24, y=34..48.
 static void drawWeatherIcon(LedFB_GFX* g, int id, bool night){
-    if (id >= 200 && id < 300){             // thunderstorm
-        drawBigCloud(g, 2, 36, COL_WHITE);
-        gfxh::line(g, 14, 46, 11, 49, COL_YELLOW);
-        gfxh::hline(g, 11, 49, 4, COL_YELLOW);
-        return;
-    }
-    if (id >= 300 && id < 600){             // rain / drizzle
+    if (id == 800){                         // clear
+        if (night) drawBigMoon(g, 13, 40, COL_SOFT);
+        else drawBigSun(g, 13, 40, COL_YELLOW);
+    } else if (id >= 300 && id < 600){      // rain / drizzle
         drawBigCloud(g, 2, 35, COL_WHITE);
         gfxh::vline(g, 6, 45, 3, COL_BLUE);
         gfxh::vline(g, 11, 46, 3, COL_BLUE);
         gfxh::vline(g, 16, 45, 3, COL_BLUE);
-        return;
-    }
-    if (id >= 600 && id < 700){             // snow
+    } else if (id >= 600 && id < 700){      // snow
         drawBigCloud(g, 2, 35, COL_WHITE);
         gfxh::px(g, 6, 46, COL_WHITE);  gfxh::px(g, 6, 48, COL_WHITE);
         gfxh::px(g, 11, 47, COL_WHITE);
         gfxh::px(g, 16, 46, COL_WHITE); gfxh::px(g, 16, 48, COL_WHITE);
-        return;
-    }
-    if (id >= 700 && id < 800){             // fog / wind
-        gfxh::hline(g, 4, 37, 10, COL_SOFT);
-        gfxh::hline(g, 2, 40, 14, COL_WHITE);
-        gfxh::hline(g, 5, 43, 10, COL_SOFT);
-        gfxh::hline(g, 3, 46, 12, COL_SOFT);
-        return;
-    }
-    if (id == 800){                         // clear
-        if (night) drawBigMoon(g, 13, 40, COL_SOFT);
-        else drawBigSun(g, 13, 40, COL_YELLOW);
-        return;
-    }
-    if (id == 801 || id == 802){            // partly cloudy (reference image)
+    } else if (id == 801 || id == 802){     // partly cloudy
         drawBigSun(g, 18, 38, COL_YELLOW);
         drawBigCloud(g, 2, 38, COL_WHITE);
-        return;
+    } else {
+        drawBigCloud(g, 3, 37, COL_WHITE);  // overcast / other
     }
-    drawBigCloud(g, 3, 37, COL_WHITE);      // overcast
 }
 
 static void drawWeather(LedFB_GFX* g, bool valid, int id, bool night,
@@ -633,9 +597,35 @@ static void drawTallTime(LedFB_GFX* g, int x, int y, int hh, int mm, uint16_t c)
     drawTallDigit(g, (uint8_t)(mm % 10), x + 18, y, c);
 }
 
+static __attribute__((noinline)) uint8_t lunarBuiltinFont(uint8_t fi, const char* s){
+    if (fi == FONT_PIXEL) return fi;
+    if (fi == 5 && hasNonAscii(s)) return 0; // Tiny Simon has no Cyrillic
+    return fi;
+}
+
+static __attribute__((noinline)) bool drawBuiltinCentered(LedFB_GFX* g, Arduino_Canvas_Mono* mask, uint8_t fi,
+                                const char* s, int x0, int w, int y, uint16_t c,
+                                int clip0 = 0, int clip1 = 127){
+    if (!mask || fi == FONT_PIXEL) return false;
+    if (!builtinCanRender(fi, s)) return false;
+    int ix, iw;
+    if (!renderBuiltinText(mask, fi, s, ix, iw)) return false;
+    int x = x0 + (w - iw) / 2;
+    blitMonoRegion(g, mask->getFramebuffer(), ix, 0, iw, TXT_MASK_H, x, y, c, clip0, clip1);
+    return true;
+}
+
+static void drawLunarTime(LedFB_GFX* g, Arduino_Canvas_Mono* mask, uint8_t font,
+                          int xb, int w, int xp, int mins, uint16_t c){
+    char tb[8];
+    snprintf(tb, sizeof(tb), "%02d:%02d", mins / 60, mins % 60);
+    if (!drawBuiltinCentered(g, mask, font, tb, xb, w, 44, c))
+        drawTallTime(g, xp, 44, mins / 60, mins % 60, c);
+}
+
 static void drawLunarScreen(LedFB_GFX* g, const struct tm& t, time_t now_t,
                             uint32_t nowms, bool use24h, bool blink,
-                            float lat, float lon){
+                            float lat, float lon, uint8_t font, Arduino_Canvas_Mono* mask){
     AstroData a = computeAstro(now_t, t, lat, lon);
 
     // ---- top-left: big clock + date with year ----
@@ -655,14 +645,23 @@ static void drawLunarScreen(LedFB_GFX* g, const struct tm& t, time_t now_t,
         gfxh::fillRect(g, 29, 15, 3, 3, COL_WHITE);
     }
 
-    char pre[8], rest[28];
-    snprintf(pre, sizeof(pre), "%s,", kWdShortRu[(t.tm_wday + 7) % 7]);
-    snprintf(rest, sizeof(rest), "%d %s %d", t.tm_mday,
-             kMonthShortRu[(t.tm_mon + 12) % 12], t.tm_year + 1900);
-    int pw = textWidth(pre), fw = pw + 2 + textWidth(rest);
-    int dx = (59 - fw) / 2;
-    drawText(g, dx, 26, pre, COL_BLUE);
-    drawText(g, dx + pw + 2, 26, rest, COL_WHITE);
+    const char* wds = kWdShortRu[(t.tm_wday + 7) % 7];
+    bool bi = (font != FONT_PIXEL && mask);
+    if (bi){
+        char fullB[32];
+        snprintf(fullB, sizeof(fullB), "%s %02d.%02d.%02d", wds,
+                 t.tm_mday, t.tm_mon + 1, (t.tm_year + 1900) % 100);
+        drawBuiltinCentered(g, mask, font, fullB, 0, 59, 23, COL_WHITE);
+    } else {
+        char pre[8], rest[28];
+        snprintf(pre, sizeof(pre), "%s,", wds);
+        snprintf(rest, sizeof(rest), "%d %s %d", t.tm_mday,
+                 kMonthShortRu[(t.tm_mon + 12) % 12], t.tm_year + 1900);
+        int pw = textWidth(pre), fw = pw + 2 + textWidth(rest);
+        int dx = (59 - fw) / 2;
+        drawText(g, dx, 26, pre, COL_BLUE);
+        drawText(g, dx + pw + 2, 26, rest, COL_WHITE);
+    }
 
     // ---- big moon disk (center 74,17, R=12) ----
     float illumF = (1.0 - cosf(2.0 * CAL_PI * a.phase)) * 0.5;
@@ -675,10 +674,12 @@ static void drawLunarScreen(LedFB_GFX* g, const struct tm& t, time_t now_t,
     };
     int pidx = ((int)floorf(a.phase * 8.0 + 0.5)) & 7;
     const char* pn = kPhase[pidx];
-    drawText(g, 88 + (40 - textWidth(pn)) / 2, 4, pn, COL_WHITE);
+    if (!drawBuiltinCentered(g, mask, font, pn, 84, 44, 1, COL_WHITE))
+        drawText(g, 88 + (40 - textWidth(pn)) / 2, 4, pn, COL_WHITE);
     char pct[24];
     snprintf(pct, sizeof(pct), "Луна %d%%", a.illum);
-    drawText(g, 88 + (40 - textWidth(pct)) / 2, 11, pct, COL_MOON_LIGHT);
+    if (!drawBuiltinCentered(g, mask, font, pct, 84, 44, 10, COL_MOON_LIGHT))
+        drawText(g, 88 + (40 - textWidth(pct)) / 2, 11, pct, COL_MOON_LIGHT);
 
     // ---- 5 mini phase icons, current illumination highlighted ----
     static const uint8_t kMiniPct[5] = {15, 35, 60, 85, 100};
@@ -699,18 +700,21 @@ static void drawLunarScreen(LedFB_GFX* g, const struct tm& t, time_t now_t,
     // ---- bottom left: sunrise ----
     drawBigSun(g, 7, 46, COL_YELLOW);
     gfxh::hline(g, 2, 49, 11, COL_YELLOW);
-    drawText(g, 15, 38, "Восход", COL_WHITE);
-    if (a.hasSun)
-        drawTallTime(g, 16, 44, a.sunrise / 60, a.sunrise % 60, COL_WHITE);
+    if (!drawBuiltinCentered(g, mask, font, "Восход", 11, 29, 36, COL_WHITE))
+        drawText(g, 15, 38, "Восход", COL_WHITE);
+    if (a.hasSun) drawLunarTime(g, mask, font, 14, 26, 16, a.sunrise, COL_WHITE);
 
     // ---- bottom middle: day length + sun + bar ----
     drawBigSun(g, 48, 46, COL_YELLOW);
-    const char* lbl = "Длина дня";
-    int lblw = textWidth(lbl);
-    drawText(g, 55 + (36 - lblw) / 2, 38, lbl, COL_WHITE);
+    const char* lbl = bi ? "Длина" : "Длина дня";
+    if (!drawBuiltinCentered(g, mask, font, lbl, 55, 36, 36, COL_WHITE)){
+        int lblw = textWidth(lbl);
+        drawText(g, 55 + (36 - lblw) / 2, 38, lbl, COL_WHITE);
+    }
     char dl[16];
     snprintf(dl, sizeof(dl), "%dч %02dм", a.dayLen / 60, a.dayLen % 60);
-    drawTextTall(g, 66 - textWidth(dl) / 2, 44, dl, COL_YELLOW);
+    if (!drawBuiltinCentered(g, mask, font, dl, 54, 38, 44, COL_YELLOW))
+        drawTextTall(g, 66 - textWidth(dl) / 2, 44, dl, COL_YELLOW);
     // 24h day/night bar (x=42..89, 48 px), ticks at sunrise/sunset
     const int barX = 42, barW = 48, barY = 54;
     for (int i = 0; i < barW; ++i){
@@ -733,9 +737,9 @@ static void drawLunarScreen(LedFB_GFX* g, const struct tm& t, time_t now_t,
     // ---- bottom right: sunset ----
     drawBigSun(g, 98, 46, COL_ORANGE);
     gfxh::hline(g, 93, 49, 11, COL_ORANGE);
-    drawText(g, 106, 38, "Закат", COL_WHITE);
-    if (a.hasSun)
-        drawTallTime(g, 104, 44, a.sunset / 60, a.sunset % 60, COL_WHITE);
+    if (!drawBuiltinCentered(g, mask, font, "Закат", 104, 24, 36, COL_WHITE))
+        drawText(g, 106, 38, "Закат", COL_WHITE);
+    if (a.hasSun) drawLunarTime(g, mask, font, 103, 25, 104, a.sunset, COL_WHITE);
 }
 
 } // namespace
@@ -791,7 +795,7 @@ void CalendarModule::load_cfg(JsonVariantConst cfg){
         if (dy > 56) dy = 56;
         _date_pos_y = (int16_t)dy;
         int tf = cfg[T_cal_font] | (int)_text_font;
-        if (tf != FONT_PIXEL && tf != 0 && tf != 5) tf = FONT_PIXEL;
+        if (tf != FONT_PIXEL && tf != 0) tf = FONT_PIXEL;
         _text_font = (uint8_t)tf;
         int md = cfg[T_cal_mode] | (int)_mode;
         if (md < 0 || md > 1) md = 0;
@@ -995,11 +999,12 @@ void CalendarModule::_draw(LedFB_GFX* gfx){
     const bool have_local = (now_t >= 1700000000);
 
     gfx->fillScreen(0);
+    if (_text_font != FONT_PIXEL) ensureTextMask(_txt_mask);
     if (_mode == 1){
-        drawLunarScreen(gfx, t, now_t, nowms, _use24h, _blink_colon, _lat, _lon);
+        drawLunarScreen(gfx, t, now_t, nowms, _use24h, _blink_colon, _lat, _lon,
+                        _text_font, _txt_mask.get());
         return;
     }
-    if (_text_font != FONT_PIXEL) ensureTextMask(_txt_mask);
 
     // ---- left: big clock (5x7 glyphs, 17 px tall) ----
     int hh = t.tm_hour;
@@ -1029,14 +1034,8 @@ void CalendarModule::_draw(LedFB_GFX* gfx){
         snprintf(datebuf, sizeof(datebuf), "%s %d %s",
                  kWdShortEn[(t.tm_wday + 7) % 7], t.tm_mday,
                  kMonthShortEn[(t.tm_mon + 12) % 12]);
-    if (_text_font != FONT_PIXEL && _txt_mask && builtinCanRender(_text_font, datebuf)){
-        int ix, iw;
-        if (renderBuiltinText(_txt_mask.get(), _text_font, datebuf, ix, iw)){
-            int tx = (LEFT_W - iw) / 2 + _date_pos_x;
-            blitMonoRegion(gfx, _txt_mask->getFramebuffer(), ix, 0, iw, TXT_MASK_H,
-                           tx, _date_pos_y - 2, COL_SOFT, 0, 127);
-        }
-    } else {
+    if (!drawBuiltinCentered(gfx, _txt_mask.get(), _text_font, datebuf,
+                             _date_pos_x, LEFT_W, _date_pos_y - 2, COL_SOFT)){
         int dtw = textWidth(datebuf);
         int dtx = (LEFT_W - dtw) / 2 + _date_pos_x;
         drawText(gfx, dtx, _date_pos_y, datebuf, COL_SOFT);
@@ -1070,8 +1069,8 @@ void CalendarModule::_draw(LedFB_GFX* gfx){
         drawText(gfx, ttx, 3, title, COL_WHITE);
     }
     if (ttx >= 62 && ttx + ttw <= 121){
-        drawChevronLeft(gfx, 58, 3, COL_SOFT);
-        drawChevronRight(gfx, 122, 3, COL_SOFT);
+        drawText(gfx, 58, 3, "<", COL_SOFT);
+        drawText(gfx, 122, 3, ">", COL_SOFT);
     }
 
     // ---- right: weekday headers ----
@@ -1079,16 +1078,9 @@ void CalendarModule::_draw(LedFB_GFX* gfx){
     for (int c = 0; c < 7; ++c){
         const int x0 = CAL_X + c * CAL_PITCH;
         const uint16_t col = (c >= 5) ? COL_RED : COL_SOFT;
-        if (_text_font != FONT_PIXEL && _txt_mask && builtinCanRender(_text_font, wd[c])){
-            int ix, iw;
-            if (renderBuiltinText(_txt_mask.get(), _text_font, wd[c], ix, iw)){
-                int tx = x0 + (CAL_PITCH - iw) / 2;
-                blitMonoRegion(gfx, _txt_mask->getFramebuffer(), ix, 0, iw, TXT_MASK_H,
-                               tx, 10, col, x0, x0 + CAL_PITCH - 1);
-                continue;
-            }
-        }
-        drawText(gfx, x0, 12, wd[c], col);
+        if (!drawBuiltinCentered(gfx, _txt_mask.get(), _text_font, wd[c],
+                                 x0, CAL_PITCH, 10, col, x0, x0 + CAL_PITCH - 1))
+            drawText(gfx, x0, 12, wd[c], col);
     }
     gfxh::hline(gfx, CAL_X, 20, 69, COL_SOFT);
 
