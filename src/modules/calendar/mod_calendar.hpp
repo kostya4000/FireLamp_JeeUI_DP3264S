@@ -1,16 +1,19 @@
 #pragma once
 
+#include <memory>
 #include <mutex>
 #include "modules/mod_manager.hpp"
 #include "display.hpp"
+#include "canvas/Arduino_Canvas_Mono.h"
 
 // Модуль «Календарь»: информационное табло 128×64.
 // Слева — крупные часы, строка даты и погода (OpenWeather из «Сервиса
 // погоды»), нижняя левая область (y>=51) свободна для датчиков MQTT.
 // Справа — календарь месяца с заголовком, днями недели, красными
 // выходными/праздниками, синей рамкой сегодняшнего дня и строкой
-// праздника/дня внизу. Вся графика рисуется компактным пиксельным
-// шрифтом 3×5 (см. calendar_font.hpp), без U8g2-канвасов.
+// праздника/дня внизу. По умолчанию вся графика рисуется компактным
+// пиксельным шрифтом 3×5 (см. calendar_font.hpp); в настройках можно
+// выбрать совместимый встроенный U8g2-шрифт для текстовых зон.
 class CalendarModule : public GenericModule, public Task {
     bool _use24h{true};
     bool _blink_colon{true};
@@ -18,10 +21,14 @@ class CalendarModule : public GenericModule, public Task {
     String _holiday_manual;
     int16_t _date_pos_x{0};
     int16_t _date_pos_y{25};
+    uint8_t _text_font{255};   // 255 = built-in pixel 3x5, else index in fonts[]
 
     std::mutex _mtx;
     overlay_cb_t _cb{};
     bool _attached{false};
+
+    // lazy U8g2 text canvas used only for built-in fonts
+    std::unique_ptr<Arduino_Canvas_Mono> _txt_mask;
 
     // fetched daily holiday from calend.ru RSS
     String _fetched_holiday;

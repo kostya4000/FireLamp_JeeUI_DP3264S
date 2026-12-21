@@ -10,6 +10,7 @@
 #include "log.h"
 #include "gfx_helpers.hpp"
 #include "flipclock_draw.hpp"
+#include "fonts.h"
 #include "date_format.hpp"
 #include "EmbUI.h"
 #include "embuifs.hpp"
@@ -20,6 +21,7 @@ static constexpr const char* T_cal_auto   = "holiday_auto";
 static constexpr const char* T_cal_text   = "holiday_text";
 static constexpr const char* T_cal_dpx    = "date_pos_x";
 static constexpr const char* T_cal_dpy    = "date_pos_y";
+static constexpr const char* T_cal_font   = "text_font";
 
 static constexpr uint16_t COL_WHITE = 0xFFFF;
 static constexpr uint16_t COL_SOFT  = 0xADB9; // light blue-gray text/lines
@@ -38,6 +40,12 @@ static constexpr int CAL_PITCH= 10;            // 7 columns: 58..127
 static constexpr int DAY_Y    = 21;            // first week row
 static constexpr int TICK_X   = 58;
 static constexpr int TICK_W   = 70;            // x=58..127
+
+// Lazy U8g2 canvas used only when a built-in font is selected (text zones:
+// title, date, weekdays, holiday ticker). Calendar digits/clock stay pixel.
+static constexpr int TXT_MASK_W = 600;
+static constexpr int TXT_MASK_H = 8;
+static constexpr uint8_t FONT_PIXEL = 255;
 
 static const char* const kMonRu[12] = {
     "Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
@@ -202,6 +210,92 @@ static int drawText(LedFB_GFX* g, int x, int y, const char* s, uint16_t color,
 // ---------------------------------------------------------------------------
 // Drawing helpers
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// Built-in U8g2 font helpers (optional text font)
+// ---------------------------------------------------------------------------
+
+static int utf8Len(const char* s){
+    int n = 0;
+    for (const unsigned char* p = (const unsigned char*)s; *p; ++p)
+        if ((*p & 0xC0) != 0x80) ++n;
+    return n;
+}
+
+static bool hasNonAscii(const char* s){
+    for (const unsigned char* p = (const unsigned char*)s; *p; ++p)
+        if (*p >= 0x80) return true;
+    return false;
+}
+
+// Built-in fonts offered by the module: 0 = 5x8 Cyrillic, 5 = 3x7 Tiny Simon
+// (Latin only). Anything else falls back to the native pixel font.
+static bool builtinCanRender(uint8_t fi, const char* s){
+    if (fi == 0) return true;
+    if (fi == 5) return !hasNonAscii(s);
+    return false;
+}
+
+static void ensureTextMask(std::unique_ptr<Arduino_Canvas_Mono>& mask){
+    if (mask) return;
+    mask = std::make_unique<Arduino_Canvas_Mono>(TXT_MASK_W, TXT_MASK_H, nullptr);
+    if (mask->begin()){
+        mask->setTextWrap(false);
+        mask->setUTF8Print(true);
+    } else {
+        mask.reset();
+    }
+}
+
+// Render one UTF-8 string into the mono canvas and return its horizontal ink
+// bounds (inkX..inkX+inkW-1). Returns false if nothing was drawn.
+static bool renderBuiltinText(Arduino_Canvas_Mono* mask, uint8_t fi, const char* s,
+                              int& inkX, int& inkW){
+    inkX = 0; inkW = 0;
+    if (!mask || !s) return false;
+    mask->fillScreen(0);
+    mask->setFont(fonts[fi]);
+    mask->setTextColor(0xFFFF);
+    mask->setCursor(0, fontBaselineY(fi, TXT_MASK_H));
+    mask->print(s);
+    const uint8_t* fb = mask->getFramebuffer();
+    if (!fb) return false;
+    const int bw = (TXT_MASK_W + 7) / 8;
+    int lim = utf8Len(s) * 8 + 16;
+    if (lim > TXT_MASK_W) lim = TXT_MASK_W;
+    int minx = TXT_MASK_W, maxx = -1;
+    for (int x = 0; x < lim; ++x){
+        bool any = false;
+        for (int y = 0; y < TXT_MASK_H; ++y){
+            if (fb[y * bw + (x >> 3)] & (0x80 >> (x & 7))){ any = true; break; }
+        }
+        if (any){ if (x < minx) minx = x; maxx = x; }
+    }
+    if (maxx < 0) return false;
+    inkX = minx;
+    inkW = maxx - minx + 1;
+    return true;
+}
+
+static void blitMonoRegion(LedFB_GFX* g, const uint8_t* fb, int srcX, int srcY,
+                           int w, int h, int dstX, int dstY, uint16_t color,
+                           int clipX0, int clipX1){
+    if (!g || !fb) return;
+    const int bw = (TXT_MASK_W + 7) / 8;
+    for (int j = 0; j < h; ++j){
+        int sy = srcY + j;
+        if (sy < 0 || sy >= TXT_MASK_H) continue;
+        const uint8_t* row = fb + sy * bw;
+        for (int i = 0; i < w; ++i){
+            int sx = srcX + i;
+            if (sx < 0 || sx >= TXT_MASK_W) continue;
+            int dx = dstX + i;
+            if (dx < clipX0 || dx > clipX1) continue;
+            if (row[sx >> 3] & (0x80 >> (sx & 7)))
+                gfxh::px(g, dx, dstY + j, color);
+        }
+    }
+}
+
 
 static void roundRectOutline(LedFB_GFX* g, int x, int y, int w, int h, int r, uint16_t c){
     if (w < 3 || h < 3) return;
@@ -480,6 +574,9 @@ void CalendarModule::load_cfg(JsonVariantConst cfg){
         if (dy < 0) dy = 0;
         if (dy > 56) dy = 56;
         _date_pos_y = (int16_t)dy;
+        int tf = cfg[T_cal_font] | (int)_text_font;
+        if (tf != FONT_PIXEL && tf != 0 && tf != 5) tf = FONT_PIXEL;
+        _text_font = (uint8_t)tf;
         if (old_auto != _holiday_auto && !_holiday_auto){
             _fetched_holiday = "";
             _fetched_day = -1;
@@ -495,6 +592,7 @@ void CalendarModule::generate_cfg(JsonVariant cfg) const{
     cfg[T_cal_text] = _holiday_manual;
     cfg[T_cal_dpx] = _date_pos_x;
     cfg[T_cal_dpy] = _date_pos_y;
+    cfg[T_cal_font] = (int)_text_font;
 }
 
 String CalendarModule::_fetch_holiday(const struct tm& t){
@@ -679,6 +777,7 @@ void CalendarModule::_draw(LedFB_GFX* gfx){
     const bool have_local = (now_t >= 1700000000);
 
     gfx->fillScreen(0);
+    if (_text_font != FONT_PIXEL) ensureTextMask(_txt_mask);
 
     // ---- left: big clock (5x7 glyphs, 17 px tall) ----
     int hh = t.tm_hour;
@@ -708,9 +807,18 @@ void CalendarModule::_draw(LedFB_GFX* gfx){
         snprintf(datebuf, sizeof(datebuf), "%s %d %s",
                  kWdShortEn[(t.tm_wday + 7) % 7], t.tm_mday,
                  kMonthShortEn[(t.tm_mon + 12) % 12]);
-    int dtw = textWidth(datebuf);
-    int dtx = (LEFT_W - dtw) / 2 + _date_pos_x;
-    drawText(gfx, dtx, _date_pos_y, datebuf, COL_SOFT);
+    if (_text_font != FONT_PIXEL && _txt_mask && builtinCanRender(_text_font, datebuf)){
+        int ix, iw;
+        if (renderBuiltinText(_txt_mask.get(), _text_font, datebuf, ix, iw)){
+            int tx = (LEFT_W - iw) / 2 + _date_pos_x;
+            blitMonoRegion(gfx, _txt_mask->getFramebuffer(), ix, 0, iw, TXT_MASK_H,
+                           tx, _date_pos_y - 2, COL_SOFT, 0, 127);
+        }
+    } else {
+        int dtw = textWidth(datebuf);
+        int dtx = (LEFT_W - dtw) / 2 + _date_pos_x;
+        drawText(gfx, dtx, _date_pos_y, datebuf, COL_SOFT);
+    }
 
     // ---- left: solid separators + weather ----
     gfxh::hline(gfx, 2, 32, 49, COL_SOFT);
@@ -725,9 +833,20 @@ void CalendarModule::_draw(LedFB_GFX* gfx){
     char title[32];
     snprintf(title, sizeof(title), "%s %d",
              ru ? kMonRu[t.tm_mon] : kMonEn[t.tm_mon], year);
-    int ttw = textWidth(title);
-    int ttx = RIGHT_X + (RIGHT_W - ttw) / 2;
-    drawText(gfx, ttx, 3, title, COL_WHITE);
+    int ttw = 0, ttx = 0;
+    if (_text_font != FONT_PIXEL && _txt_mask && builtinCanRender(_text_font, title)){
+        int ix, iw;
+        if (renderBuiltinText(_txt_mask.get(), _text_font, title, ix, iw)){
+            ttw = iw;
+            ttx = RIGHT_X + (RIGHT_W - iw) / 2;
+            blitMonoRegion(gfx, _txt_mask->getFramebuffer(), ix, 0, iw, TXT_MASK_H,
+                           ttx, 1, COL_WHITE, RIGHT_X, 127);
+        }
+    } else {
+        ttw = textWidth(title);
+        ttx = RIGHT_X + (RIGHT_W - ttw) / 2;
+        drawText(gfx, ttx, 3, title, COL_WHITE);
+    }
     if (ttx >= 62 && ttx + ttw <= 121){
         drawChevronLeft(gfx, 58, 3, COL_SOFT);
         drawChevronRight(gfx, 122, 3, COL_SOFT);
@@ -735,8 +854,20 @@ void CalendarModule::_draw(LedFB_GFX* gfx){
 
     // ---- right: weekday headers ----
     const char* const* wd = ru ? kWdHeadRu : kWdHeadEn;
-    for (int c = 0; c < 7; ++c)
-        drawText(gfx, CAL_X + c * CAL_PITCH, 12, wd[c], (c >= 5) ? COL_RED : COL_SOFT);
+    for (int c = 0; c < 7; ++c){
+        const int x0 = CAL_X + c * CAL_PITCH;
+        const uint16_t col = (c >= 5) ? COL_RED : COL_SOFT;
+        if (_text_font != FONT_PIXEL && _txt_mask && builtinCanRender(_text_font, wd[c])){
+            int ix, iw;
+            if (renderBuiltinText(_txt_mask.get(), _text_font, wd[c], ix, iw)){
+                int tx = x0 + (CAL_PITCH - iw) / 2;
+                blitMonoRegion(gfx, _txt_mask->getFramebuffer(), ix, 0, iw, TXT_MASK_H,
+                               tx, 10, col, x0, x0 + CAL_PITCH - 1);
+                continue;
+            }
+        }
+        drawText(gfx, x0, 12, wd[c], col);
+    }
     gfxh::hline(gfx, CAL_X, 20, 69, COL_SOFT);
 
     // ---- right: month grid (3x5 digits, 10 px columns) ----
@@ -782,15 +913,36 @@ void CalendarModule::_draw(LedFB_GFX* gfx){
     }
     if (hol.length()){
         const char* txt = hol.c_str();
-        int hw = textWidth(txt);
-        if (hw <= TICK_W){
-            int hx = TICK_X + (TICK_W - hw) / 2;
-            drawText(gfx, hx, 58, txt, COL_SOFT, TICK_X, TICK_X + TICK_W - 1);
-        } else {
-            int total = TICK_W + hw + 12;
-            int off = (int)((nowms * 20UL / 1000UL) % (uint32_t)total);
-            int hx = TICK_X + TICK_W - off;
-            drawText(gfx, hx, 58, txt, COL_SOFT, TICK_X, TICK_X + TICK_W - 1);
+        bool drew = false;
+        if (_text_font != FONT_PIXEL && _txt_mask && builtinCanRender(_text_font, txt) &&
+            utf8Len(txt) * 8 + 16 <= TXT_MASK_W){
+            int ix, iw;
+            if (renderBuiltinText(_txt_mask.get(), _text_font, txt, ix, iw)){
+                const uint8_t* fb = _txt_mask->getFramebuffer();
+                if (iw <= TICK_W){
+                    int hx = TICK_X + (TICK_W - iw) / 2;
+                    blitMonoRegion(gfx, fb, ix, 0, iw, TXT_MASK_H, hx, 56, COL_SOFT,
+                                   TICK_X, TICK_X + TICK_W - 1);
+                } else {
+                    int total = TICK_W + iw + 12;
+                    int off = (int)((nowms * 20UL / 1000UL) % (uint32_t)total);
+                    blitMonoRegion(gfx, fb, ix - TICK_W + off, 0, TICK_W, TXT_MASK_H,
+                                   TICK_X, 56, COL_SOFT, TICK_X, TICK_X + TICK_W - 1);
+                }
+                drew = true;
+            }
+        }
+        if (!drew){
+            int hw = textWidth(txt);
+            if (hw <= TICK_W){
+                int hx = TICK_X + (TICK_W - hw) / 2;
+                drawText(gfx, hx, 58, txt, COL_SOFT, TICK_X, TICK_X + TICK_W - 1);
+            } else {
+                int total = TICK_W + hw + 12;
+                int off = (int)((nowms * 20UL / 1000UL) % (uint32_t)total);
+                int hx = TICK_X + TICK_W - off;
+                drawText(gfx, hx, 58, txt, COL_SOFT, TICK_X, TICK_X + TICK_W - 1);
+            }
         }
     }
 }

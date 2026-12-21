@@ -1,5 +1,16 @@
 # Change Log
 
+## 4.2.51
+ - Calendar module: selectable text font (`text_font`):
+   - 255 (default) — native pixel 3x5 font matching the reference board;
+   - 0 — built-in X11 5x8 Cyrillic (U8g2 via lazy 600x8 mono canvas);
+   - 5 — built-in Tiny Simon 3x7 Latin (falls back to pixel 3x5 on Russian
+     text);
+   - applies to month title, date line, weekday header and holiday ticker;
+     clock/calendar/weather digits stay pixel for the fixed grid;
+   - built-in title chevrons auto-hide when the title fills the header;
+   - dropdown added to WebUI calendar settings.
+
 ## 4.2.50
  - Calendar module redrawn pixel-exactly to match the reference board
    (176x88 layout scaled to 128x64, 8/11):
