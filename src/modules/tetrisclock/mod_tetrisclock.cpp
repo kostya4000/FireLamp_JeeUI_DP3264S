@@ -4,6 +4,7 @@
 #include <string>
 #include "log.h"
 #include "fonts.h"
+#include "date_format.hpp"
 #include "EmbUI.h"
 #include "effects_types.h"
 
@@ -24,38 +25,6 @@ static constexpr const char* T_tc_date_mon  = "date_mon";
 static constexpr const char* T_tc_date_w    = "date_w";
 static constexpr const char* T_tc_date_h    = "date_h";
 static constexpr const char* T_tc_date_alpha= "date_alpha";
-
-// локализация даты (RU/EN + месяц полный/сокращённый)
-static const char* const _ru_wday_full[7] = {"Воскресенье","Понедельник","Вторник","Среда","Четверг","Пятница","Суббота"};
-static const char* const _ru_wday_short[7] = {"Вс","Пн","Вт","Ср","Чт","Пт","Сб"};
-static const char* const _ru_mon_full[12] = {"января","февраля","марта","апреля","мая","июня","июля","августа","сентября","октября","ноября","декабря"};
-static const char* const _ru_mon_short[12] = {"янв","фев","мар","апр","мая","июн","июл","авг","сен","окт","ноя","дек"};
-static const char* const _en_wday_full[7] = {"Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"};
-static const char* const _en_wday_short[7] = {"Sun","Mon","Tue","Wed","Thu","Fri","Sat"};
-static const char* const _en_mon_full[12] = {"January","February","March","April","May","June","July","August","September","October","November","December"};
-static const char* const _en_mon_short[12] = {"Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"};
-
-static std::string _date_fmt_loc(const char* fmt, const struct tm& t, bool ru, bool mon_full){
-    const char* const* wf = ru ? _ru_wday_full : _en_wday_full;
-    const char* const* ws = ru ? _ru_wday_short : _en_wday_short;
-    const char* const* mf = ru ? _ru_mon_full : _en_mon_full;
-    const char* const* ms = ru ? _ru_mon_short : _en_mon_short;
-    std::string out; out.reserve(strlen(fmt) + 32);
-    for (const char* p = fmt; *p; ++p){
-        if (*p != '%' || !p[1]){ out += *p; continue; }
-        char c = p[1];
-        const char* rep = nullptr;
-        switch (c){
-            case 'A': rep = wf[(t.tm_wday+7)%7]; break;
-            case 'a': rep = ws[(t.tm_wday+7)%7]; break;
-            case 'B': case 'b': case 'h': rep = mon_full ? mf[(t.tm_mon+12)%12] : ms[(t.tm_mon+12)%12]; break;
-            case '%': out += "%%"; ++p; continue;
-        }
-        if (rep){ out += rep; ++p; }
-        else { out += '%'; out += c; ++p; }
-    }
-    return out;
-}
 
 TetrisClockModule::TetrisClockModule() : GenericModule(T_tetrisclock, true) {
     _cb.id = (uint32_t)(uintptr_t)this;
@@ -148,7 +117,7 @@ void TetrisClockModule::_draw(LedFB_GFX *gfx){
         const char* base_fmt = (_date_style == 0) ? "%d %m %Y"
                              : (_date_style == 1) ? "%d %h %a"
                              : _date_fmt;
-        std::string dfmt = _date_fmt_loc(base_fmt, t, ru, _date_mon_full);
+        std::string dfmt = datefmt::formatLocalized(base_fmt, t, ru, _date_mon_full);
         char buf[64];
         std::strftime(buf, sizeof(buf), dfmt.c_str(), &t);
 

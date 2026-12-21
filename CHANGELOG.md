@@ -1,5 +1,16 @@
 # Change Log
 
+## 4.2.41
+ - Flip Clock: added date line with the same settings as Tetris clock
+   (`date_on` default on, `date_style` digits/text/custom, `date_fmt`,
+   `date_font`, `date_color`, `date_x`/`date_y`, `date_xoff`/`date_yoff`,
+   `date_mon`, `date_w`/`date_h`, `date_alpha`); localized RU/EN month and
+   weekday names with Cyrillic font fallback, per-font baseline padding
+ - Flip Clock cards shift/resize slightly when the date row is enabled
+   (128×64: 26×36 without seconds, 17×32 with seconds; default date at y=52)
+ - Date localization helper moved to shared `src/date_format.hpp` (used by
+   both Tetris clock and Flip Clock)
+
 ## 4.2.40
  - new module «Перекидные часы / Flip Clock» (full-screen split-flap overlay
    in flipclock.online style): optional seconds (ЧЧ:ММ or ЧЧ:ММ:СС), 12/24h,

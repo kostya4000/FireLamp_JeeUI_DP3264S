@@ -1,16 +1,33 @@
 #include "mod_flipclock.hpp"
 #include <time.h>
 #include <string.h>
+#include <string>
 #include <math.h>
 #include <ArduinoJson.h>
 #include "log.h"
 #include "gfx_helpers.hpp"
+#include "fonts.h"
+#include "date_format.hpp"
+#include "EmbUI.h"
 
 static constexpr const char* T_flip_seconds = "show_seconds";
 static constexpr const char* T_flip_24h     = "use24h";
 static constexpr const char* T_flip_col_txt = "color_txt";
 static constexpr const char* T_flip_col_card= "color_card";
 static constexpr const char* T_flip_col_bg  = "color_bg";
+static constexpr const char* T_flip_date_on = "date_on";
+static constexpr const char* T_flip_date_style = "date_style";
+static constexpr const char* T_flip_date_fmt = "date_fmt";
+static constexpr const char* T_flip_date_font = "date_font";
+static constexpr const char* T_flip_date_color = "date_color";
+static constexpr const char* T_flip_date_x = "date_x";
+static constexpr const char* T_flip_date_y = "date_y";
+static constexpr const char* T_flip_date_xoff = "date_xoff";
+static constexpr const char* T_flip_date_yoff = "date_yoff";
+static constexpr const char* T_flip_date_mon = "date_mon";
+static constexpr const char* T_flip_date_w = "date_w";
+static constexpr const char* T_flip_date_h = "date_h";
+static constexpr const char* T_flip_date_alpha = "date_alpha";
 static constexpr uint32_t FLIP_ANIM_MS = 360;
 
 // 5x7 digit glyphs (same shapes as Adafruit glcdfont, only 10 digits to keep
@@ -142,7 +159,7 @@ static void drawFlippingDigit(LedFB_GFX* g, uint8_t od, uint8_t nd,
     }
 }
 
-static FlipLayout makeLayout(int W, int H, bool seconds){
+static FlipLayout makeLayout(int W, int H, bool seconds, bool date_on){
     FlipLayout L{};
     const bool small = (W < 100 || H < 48);
     L.n = seconds ? 6 : 4;
@@ -163,8 +180,15 @@ static FlipLayout makeLayout(int W, int H, bool seconds){
         L.colonX[0] = margin + groupW + colGap / 2;
         L.colonX[1] = margin + 2 * groupW + colGap + colGap / 2;
     } else {
-        if (!small){ L.sc = 4; L.cw = 26; L.ch = 44; gapPair = 3; L.dot = 4; }
-        else       { L.sc = 2; L.cw = 13; L.ch = 22; gapPair = 2; L.dot = 2; }
+        if (!small){
+            L.sc = 4; L.cw = 26;
+            L.ch = date_on ? 36 : 44;
+            gapPair = 3; L.dot = 4;
+        } else {
+            L.sc = 2; L.cw = 13;
+            L.ch = date_on ? 20 : 22;
+            gapPair = 2; L.dot = 2;
+        }
         int groupW = 2 * L.cw + gapPair;
         int margin = (W >= 120) ? 2 : 1;
         int colArea = W - 2 * groupW - 2 * margin;
@@ -177,7 +201,10 @@ static FlipLayout makeLayout(int W, int H, bool seconds){
         L.cardX[3] = gx2 + L.cw + gapPair;
         L.colonX[0] = margin + groupW + colArea / 2;
     }
-    L.y = (H - L.ch) / 2;
+    // Reserve ~12 px at the bottom for the date row when it is enabled.
+    int avail = H - (date_on ? 12 : 0);
+    if (avail < L.ch) avail = H;
+    L.y = (avail - L.ch) / 2;
     if (L.y < 0) L.y = 0;
     L.split = L.y + L.ch / 2;
     L.digitY = L.y + (L.ch - 7 * L.sc) / 2;
@@ -224,6 +251,41 @@ void FlipClockModule::load_cfg(JsonVariantConst cfg){
     _color_txt    = (uint16_t)(cfg[T_flip_col_txt]  | _color_txt);
     _color_card   = (uint16_t)(cfg[T_flip_col_card] | _color_card);
     _color_bg     = (uint16_t)(cfg[T_flip_col_bg]   | _color_bg);
+
+    _date_on    = cfg[T_flip_date_on] | _date_on;
+    int ds      = cfg[T_flip_date_style] | _date_style;
+    if (ds < 0 || ds > 2) ds = 0;
+    _date_style = (uint8_t)ds;
+    if (cfg[T_flip_date_fmt].is<const char*>())
+        strlcpy(_date_fmt, cfg[T_flip_date_fmt].as<const char*>(), sizeof(_date_fmt));
+    _date_font  = (uint8_t)(cfg[T_flip_date_font] | _date_font);
+    if (_date_font >= fonts.size()) _date_font = 0;
+    _date_color = (uint16_t)(cfg[T_flip_date_color] | _date_color);
+    _date_x     = (int16_t)(cfg[T_flip_date_x] | _date_x);
+    _date_y     = (int16_t)(cfg[T_flip_date_y] | _date_y);
+    _date_xoff  = (int16_t)(cfg[T_flip_date_xoff] | _date_xoff);
+    _date_yoff  = (int16_t)(cfg[T_flip_date_yoff] | _date_yoff);
+    _date_mon_full = (cfg[T_flip_date_mon] | (int)_date_mon_full) != 0;
+    int dw = cfg[T_flip_date_w] | (int)_date_w;
+    if (dw < 8) dw = 8;
+    if (dw > 252) dw = 252;
+    _date_w = (uint8_t)dw;
+    int dh = cfg[T_flip_date_h] | (int)_date_h;
+    if (dh < 4) dh = 4;
+    if (dh > 64) dh = 64;
+    _date_h = (uint8_t)dh;
+    int da = cfg[T_flip_date_alpha] | (int)_date_alpha;
+    if (da < 0) da = 0;
+    if (da > 255) da = 255;
+    _date_alpha = (uint8_t)da;
+
+    _date_mask.reset();
+    if (_date_on){
+        _date_mask = std::make_unique<Arduino_Canvas_Mono>(_date_w, _date_h, nullptr);
+        _date_mask->begin();
+        _date_mask->setTextWrap(false);
+        _date_mask->setUTF8Print(true);
+    }
     _reset = true;
 }
 
@@ -233,6 +295,19 @@ void FlipClockModule::generate_cfg(JsonVariant cfg) const{
     cfg[T_flip_col_txt] = _color_txt;
     cfg[T_flip_col_card] = _color_card;
     cfg[T_flip_col_bg] = _color_bg;
+    cfg[T_flip_date_on] = _date_on;
+    cfg[T_flip_date_style] = _date_style;
+    cfg[T_flip_date_fmt] = _date_fmt;
+    cfg[T_flip_date_font] = _date_font;
+    cfg[T_flip_date_color] = _date_color;
+    cfg[T_flip_date_x] = _date_x;
+    cfg[T_flip_date_y] = _date_y;
+    cfg[T_flip_date_xoff] = _date_xoff;
+    cfg[T_flip_date_yoff] = _date_yoff;
+    cfg[T_flip_date_mon] = _date_mon_full ? 1 : 0;
+    cfg[T_flip_date_w] = _date_w;
+    cfg[T_flip_date_h] = _date_h;
+    cfg[T_flip_date_alpha] = _date_alpha;
 }
 
 void FlipClockModule::_draw(LedFB_GFX* gfx){
@@ -286,7 +361,7 @@ void FlipClockModule::_draw(LedFB_GFX* gfx){
 
     const int W = gfx->width();
     const int H = gfx->height();
-    const FlipLayout L = makeLayout(W, H, _show_seconds);
+    const FlipLayout L = makeLayout(W, H, _show_seconds, _date_on);
 
     gfx->fillScreen(_color_bg);
 
@@ -312,5 +387,31 @@ void FlipClockModule::_draw(LedFB_GFX* gfx){
         const int y2 = L.y + L.ch * 5 / 8;
         gfxh::fillRect(gfx, cx, y1 - ds / 2, ds, ds, _color_txt);
         gfxh::fillRect(gfx, cx, y2 - ds / 2, ds, ds, _color_txt);
+    }
+
+    if (_date_on && _date_mask){
+        const char* lng = embui.getLang();
+        const bool ru = (lng && strcmp(lng, "ru") == 0);
+        const char* base_fmt = (_date_style == 0) ? "%d %m %Y"
+                             : (_date_style == 1) ? "%d %h %a"
+                             : _date_fmt;
+        std::string dfmt = datefmt::formatLocalized(base_fmt, t, ru, _date_mon_full);
+        char buf[64];
+        std::strftime(buf, sizeof(buf), dfmt.c_str(), &t);
+
+        uint8_t fi = _date_font;
+        bool cyr = false;
+        for (const char* p = buf; *p; ++p)
+            if ((uint8_t)*p >= 0x80){ cyr = true; break; }
+        if (ru && cyr && !(fi == 0 || fi == 1 || fi == 2 || fi == 20)) fi = 0;
+        if (fi >= fonts.size()) fi = 0;
+
+        _date_mask->fillScreen(0);
+        _date_mask->setFont(fonts[fi]);
+        _date_mask->setCursor(_date_xoff, fontBaselineY(fi, _date_h, _date_yoff));
+        _date_mask->print(buf);
+
+        gfx->drawBitmap_bgfade(_date_x, _date_y, _date_mask->getFramebuffer(),
+                               _date_w, _date_h, _date_color, _date_alpha);
     }
 }
