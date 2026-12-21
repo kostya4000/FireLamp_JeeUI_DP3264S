@@ -1,5 +1,20 @@
 # Change Log
 
+## 4.2.50
+ - Calendar module redrawn pixel-exactly to match the reference board
+   (176x88 layout scaled to 128x64, 8/11):
+   - left panel 53 px + solid divider at x=53 + right panel 74 px;
+   - own compact 3x5 pixel font (ASCII + Cyrillic, uppercase 5 px, lowercase
+     4 px) replaces U8g2 canvas masks for title, weekdays, date and ticker;
+   - clock digits 10x17 at y=5, date y=25, solid separators y=32/50;
+   - larger outlined weather cloud 17x9 + sun/moon, thin 4x9 current
+     temperature, right-aligned 3x5 daily high/low with degree dots;
+   - right panel: title with chevrons, weekday row, 3x5 dates in 10 px
+     columns, week pitch 7 px (6 px for six-week months), blue rounded outline
+     around today, 3x5 holiday ticker shown only when a holiday/manual text
+     exists (blank otherwise);
+   - date line default moved to y=25 (`date_pos_y`).
+
 ## 4.2.49
  - Calendar module redesigned as an information dashboard (calendar + clock +
    weather), matching the reference pixel board:

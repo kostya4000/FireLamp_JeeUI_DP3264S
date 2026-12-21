@@ -1,4 +1,5 @@
 #include "mod_calendar.hpp"
+#include "calendar_font.hpp"
 #include <time.h>
 #include <string.h>
 #include <math.h>
@@ -9,7 +10,6 @@
 #include "log.h"
 #include "gfx_helpers.hpp"
 #include "flipclock_draw.hpp"
-#include "fonts.h"
 #include "date_format.hpp"
 #include "EmbUI.h"
 #include "embuifs.hpp"
@@ -22,20 +22,23 @@ static constexpr const char* T_cal_dpx    = "date_pos_x";
 static constexpr const char* T_cal_dpy    = "date_pos_y";
 
 static constexpr uint16_t COL_WHITE = 0xFFFF;
-static constexpr uint16_t COL_SOFT  = 0xBDF7; // light gray/blue for secondary text
-static constexpr uint16_t COL_DOT   = 0x7BEF; // dotted separators
+static constexpr uint16_t COL_SOFT  = 0xADB9; // light blue-gray text/lines
 static constexpr uint16_t COL_RED   = 0xF800;
-static constexpr uint16_t COL_BLUE  = 0x04FF; // today outline / water drops
+static constexpr uint16_t COL_BLUE  = 0x04FF; // today outline / rain drops
 static constexpr uint16_t COL_YELLOW= 0xFFE0;
 
-static constexpr int LEFT_W  = 50;   // left panel x=0..49
-static constexpr int DIV_X   = 50;   // dotted vertical divider
-static constexpr int RIGHT_X = 51;   // right panel x=51..127 (77 px)
-static constexpr int CELL_W  = 11;   // calendar column pitch
-static constexpr int DAY_Y   = 15;   // first week row
-static constexpr int BOTTOM_Y= 57;   // holiday ticker (7 px high)
+// Layout on 128x64 (matches the 176x88 reference scaled by 8/11):
+// left panel x=0..52, solid divider x=53, right panel x=54..127.
+static constexpr int LEFT_W   = 53;
+static constexpr int DIV_X    = 53;
+static constexpr int RIGHT_X  = 54;
+static constexpr int RIGHT_W  = 128 - RIGHT_X; // 74
+static constexpr int CAL_X    = 58;            // first calendar column
+static constexpr int CAL_PITCH= 10;            // 7 columns: 58..127
+static constexpr int DAY_Y    = 21;            // first week row
+static constexpr int TICK_X   = 58;
+static constexpr int TICK_W   = 70;            // x=58..127
 
-// Full month names (nominative) for the calendar title.
 static const char* const kMonRu[12] = {
     "Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
     "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"
@@ -65,7 +68,7 @@ static const uint32_t kCalRedMasks[2][12] = {
      0x4183060Cu, 0x183060C1u, 0x03060C18u, 0x60C18306u, 0x0C183078u, 0x43060C18u},
 };
 
-// Compact 3x5 digits (column bytes, bit0 = top row) for weather temperatures.
+// 4x7 digits for the clock (column bytes, bit0 = top row); stretched to 17 px.
 static const uint8_t kDigits3x5[10][3] = {
     {0x1F, 0x11, 0x1F}, {0x12, 0x1F, 0x10}, {0x1D, 0x15, 0x17},
     {0x15, 0x15, 0x1F}, {0x07, 0x04, 0x1F}, {0x17, 0x15, 0x1D},
@@ -73,20 +76,15 @@ static const uint8_t kDigits3x5[10][3] = {
     {0x17, 0x15, 0x1F},
 };
 
-// 12x7 cloud bitmap (12-bit rows).
-static const uint16_t kCloudRows[7] = {
-    0x0F0, 0x3FC, 0x7FE, 0xFFF, 0xFFF, 0x7FE, 0x3FC
+// 4x7 digits (column bytes, bit0 = top row) stretched to 9 px for current temp.
+static const uint8_t kTallDigits[10][4] = {
+    {0x3E, 0x41, 0x41, 0x7F}, {0x00, 0x42, 0x7F, 0x40}, {0x62, 0x51, 0x49, 0x47},
+    {0x22, 0x49, 0x49, 0x7F}, {0x1C, 0x12, 0x7F, 0x10}, {0x27, 0x45, 0x45, 0x79},
+    {0x3E, 0x49, 0x49, 0x71}, {0x01, 0x71, 0x09, 0x07}, {0x36, 0x49, 0x49, 0x7F},
+    {0x06, 0x49, 0x49, 0x7F},
 };
 
 namespace {
-
-static int utf8Count(const char* s){
-    int n = 0;
-    if (!s) return 0;
-    for (const unsigned char* p = (const unsigned char*)s; *p; ++p)
-        if ((*p & 0xC0) != 0x80) ++n;
-    return n;
-}
 
 static int weekdayMon(int y, int m, int d){
     static const uint8_t t[] = {0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4};
@@ -123,13 +121,87 @@ static bool isRedDay(int y, int m, int d){
     return weekdayMon(y, m, d) >= 5;
 }
 
-static void dottedHLine(LedFB_GFX* g, int x, int y, int w, uint16_t c){
-    for (int i = 0; i < w; i += 2) gfxh::px(g, x + i, y, c);
+// ---------------------------------------------------------------------------
+// Compact pixel font (calendar_font.hpp)
+// ---------------------------------------------------------------------------
+
+static const char* nextCodepoint(const char* p, uint32_t& cp){
+    unsigned char c = (unsigned char)*p++;
+    if (c < 0x80){ cp = c; return p; }
+    uint32_t v;
+    int n;
+    if ((c & 0xE0) == 0xC0){ v = c & 0x1F; n = 1; }
+    else if ((c & 0xF0) == 0xE0){ v = c & 0x0F; n = 2; }
+    else if ((c & 0xF8) == 0xF0){ v = c & 0x07; n = 3; }
+    else { cp = '?'; return p; }
+    while (n-- && *p){
+        if (((unsigned char)*p & 0xC0) != 0x80) break;
+        v = (v << 6) | ((unsigned char)*p++ & 0x3F);
+    }
+    cp = v;
+    return p;
 }
 
-static void dottedVLine(LedFB_GFX* g, int x, int y, int h, uint16_t c){
-    for (int j = 0; j < h; j += 2) gfxh::px(g, x, y + j, c);
+static uint32_t glyphForCp(uint32_t cp){
+    if (cp >= 0x20 && cp <= 0x7E) return calfont::kAscii[cp - 0x20];
+    if (cp >= 0x410 && cp <= 0x42F) return calfont::kCyrUp[cp - 0x410];
+    if (cp == 0x401) return calfont::kCyrUp[32];
+    if (cp >= 0x430 && cp <= 0x44F) return calfont::kCyrLow[cp - 0x430];
+    if (cp == 0x451) return calfont::kCyrLow[32];
+    if (cp == 0xAB) return calfont::kAscii['<' - 0x20];
+    if (cp == 0xBB) return calfont::kAscii['>' - 0x20];
+    if (cp == 0x2013 || cp == 0x2014) return calfont::kAscii['-' - 0x20];
+    if (cp == 0x2026) return calfont::kAscii['.' - 0x20];
+    if (cp == 0x2018 || cp == 0x2019) return calfont::kAscii['\'' - 0x20];
+    if (cp == 0x201C || cp == 0x201D) return calfont::kAscii['"' - 0x20];
+    if (cp == 0xA0) return calfont::kAscii[' ' - 0x20];
+    return calfont::kAscii['?' - 0x20];
 }
+
+static int glyphWidth(uint32_t bits){ return (int)((bits >> 25) & 7u); }
+
+static int textWidth(const char* s){
+    int x = 0;
+    const char* p = s;
+    uint32_t cp;
+    while (p && *p){
+        p = nextCodepoint(p, cp);
+        if (cp == ' ') x += 2;
+        else x += glyphWidth(glyphForCp(cp)) + 1;
+    }
+    return x > 0 ? x - 1 : 0;
+}
+
+// Draw UTF-8 text with optional horizontal clipping [clip0..clip1].
+static int drawText(LedFB_GFX* g, int x, int y, const char* s, uint16_t color,
+                    int clip0 = 0, int clip1 = 127){
+    int cx = x;
+    const char* p = s;
+    uint32_t cp;
+    while (p && *p){
+        p = nextCodepoint(p, cp);
+        if (cp == ' '){ cx += 2; continue; }
+        uint32_t bits = glyphForCp(cp);
+        int w = glyphWidth(bits);
+        if (!w) w = 1;
+        for (int r = 0; r < 5; ++r){
+            uint32_t row = (bits >> (r * 5)) & 0x1Fu;
+            for (int c = 0; c < w; ++c){
+                if (row & (1u << c)){
+                    int px = cx + c;
+                    if (px >= clip0 && px <= clip1)
+                        gfxh::px(g, px, y + r, color);
+                }
+            }
+        }
+        cx += w + 1;
+    }
+    return cx - x - 1;
+}
+
+// ---------------------------------------------------------------------------
+// Drawing helpers
+// ---------------------------------------------------------------------------
 
 static void roundRectOutline(LedFB_GFX* g, int x, int y, int w, int h, int r, uint16_t c){
     if (w < 3 || h < 3) return;
@@ -161,18 +233,20 @@ static void drawChevronRight(LedFB_GFX* g, int x, int y, uint16_t c){
     gfxh::px(g, x,     y + 4, c);
 }
 
-// Draw a 5x7 glyph from the shared digit table scaled sx/sy.
-static void drawDigitScaled(LedFB_GFX* g, uint8_t d, int x, int y, int sx, int sy, uint16_t c){
+// Big clock digit: 5x7 glyph scaled x2 and stretched to 17 px height.
+static void drawClockDigit(LedFB_GFX* g, uint8_t d, int x, int y, uint16_t c){
+    static const uint8_t rowh[7] = {2, 3, 2, 2, 3, 2, 3}; // sum 17
     const uint8_t* gl = flipdraw::kDigits[d % 10];
-    for (int col = 0; col < 5; ++col){
-        uint8_t bits = gl[col];
-        for (int row = 0; row < 7; ++row)
-            if (bits & (1u << row))
-                gfxh::fillRect(g, x + col * sx, y + row * sy, sx, sy, c);
+    int yy = y;
+    for (int r = 0; r < 7; ++r){
+        for (int col = 0; col < 5; ++col)
+            if (gl[col] & (1u << r))
+                gfxh::fillRect(g, x + col * 2, yy, 2, rowh[r], c);
+        yy += rowh[r];
     }
 }
 
-static void drawSmallDigit(LedFB_GFX* g, uint8_t d, int x, int y, uint16_t c){
+static void drawSmall3x5(LedFB_GFX* g, uint8_t d, int x, int y, uint16_t c){
     const uint8_t* gl = kDigits3x5[d % 10];
     for (int col = 0; col < 3; ++col){
         uint8_t bits = gl[col];
@@ -181,32 +255,97 @@ static void drawSmallDigit(LedFB_GFX* g, uint8_t d, int x, int y, uint16_t c){
     }
 }
 
-static void blitMaskSpan(LedFB_GFX* g, int destX, int destY,
-                         const uint8_t* fb, int fbW, int srcX,
-                         int w, int h, uint16_t color){
-    if (!fb || !g) return;
-    const int bw = (fbW + 7) / 8;
-    for (int j = 0; j < h; ++j){
-        const uint8_t* row = fb + j * bw;
-        for (int i = 0; i < w; ++i){
-            int sx = srcX + i;
-            if (sx < 0 || sx >= fbW) continue;
-            if (row[sx >> 3] & (0x80 >> (sx & 7)))
-                gfxh::px(g, destX + i, destY + j, color);
-        }
+// Tall 4x9 digits for current temperature (right aligned to xright).
+static void drawTallDigit(LedFB_GFX* g, uint8_t d, int x, int y, uint16_t c){
+    static const uint8_t rowh[7] = {1, 1, 2, 1, 1, 2, 1}; // sum 9
+    const uint8_t* gl = kTallDigits[d % 10];
+    int yy = y;
+    for (int r = 0; r < 7; ++r){
+        for (int col = 0; col < 4; ++col)
+            if (gl[col] & (1u << r))
+                gfxh::fillRect(g, x + col, yy, 1, rowh[r], c);
+        yy += rowh[r];
     }
 }
 
-static void drawCloud(LedFB_GFX* g, int x, int y, uint16_t c){
-    for (int j = 0; j < 7; ++j){
-        uint16_t bits = kCloudRows[j];
-        for (int i = 0; i < 12; ++i)
-            if (bits & (1u << (11 - i))) gfxh::px(g, x + i, y + j, c);
+static void drawTempCurrent(LedFB_GFX* g, int xright, int y, int val, uint16_t c){
+    bool neg = val < 0;
+    if (val < -99) val = -99;
+    if (val > 99) val = 99;
+    int av = neg ? -val : val;
+    int nd = (av >= 10) ? 2 : 1;
+    int w = (neg ? 3 : 0) + nd * 4 + (nd - 1) + 1 + 3;
+    int x = xright - w + 1;
+    if (neg){
+        gfxh::fillRect(g, x, y + 4, 2, 1, c);
+        x += 3;
+    }
+    if (av >= 10){
+        drawTallDigit(g, (uint8_t)(av / 10), x, y, c);
+        x += 5;
+    }
+    drawTallDigit(g, (uint8_t)(av % 10), x, y, c);
+    x += 4 + 1;
+    // 3x3 degree ring
+    gfxh::px(g, x, y, c);     gfxh::px(g, x + 1, y, c);     gfxh::px(g, x + 2, y, c);
+    gfxh::px(g, x, y + 1, c);                               gfxh::px(g, x + 2, y + 1, c);
+    gfxh::px(g, x, y + 2, c); gfxh::px(g, x + 1, y + 2, c); gfxh::px(g, x + 2, y + 2, c);
+}
+
+// Tiny 3x5 high/low temperature, right aligned to x=51, degree dot at x=52.
+static void drawTempSmall(LedFB_GFX* g, int y, int val, uint16_t c){
+    bool neg = val < 0;
+    if (val < -99) val = -99;
+    if (val > 99) val = 99;
+    int av = neg ? -val : val;
+    int digitsW = (av >= 10) ? 7 : 3;
+    int w = digitsW + (neg ? 3 : 0);
+    int x = 51 - w + 1;
+    if (neg){
+        gfxh::fillRect(g, x, y + 2, 2, 1, c);
+        x += 3;
+    }
+    if (av >= 10){
+        drawSmall3x5(g, (uint8_t)(av / 10), x, y, c);
+        x += 4;
+    }
+    drawSmall3x5(g, (uint8_t)(av % 10), x, y, c);
+    gfxh::px(g, 52, y, c); // degree dot at the top-right of the number
+}
+
+// Outlined cloud (17x9): white outline, black interior (drawn over the sun).
+static const char* const kCloudShape[9] = {
+    "....#####........",
+    "...#.....#.......",
+    "..#.......#......",
+    ".#.........#.....",
+    "#...........##...",
+    "#.............#..",
+    "#.............#..",
+    ".#...........#...",
+    "..###########...."
+};
+
+static void drawBigCloud(LedFB_GFX* g, int x, int y, uint16_t c){
+    for (int r = 0; r < 9; ++r){
+        const char* row = kCloudShape[r];
+        int l = -1, rr = -1;
+        for (int i = 0; i < 17; ++i)
+            if (row[i] == '#'){ if (l < 0) l = i; rr = i; }
+        if (l < 0) continue;
+        for (int i = l; i <= rr; ++i)
+            gfxh::px(g, x + i, y + r, row[i] == '#' ? c : 0);
     }
 }
 
-static void drawSun(LedFB_GFX* g, int cx, int cy, uint16_t c){
-    gfxh::fillCircle(g, cx, cy, 2, c);
+static void drawBigSun(LedFB_GFX* g, int cx, int cy, uint16_t c){
+    // filled round core 5x5
+    gfxh::hline(g, cx, cy - 2, 1, c);
+    gfxh::hline(g, cx - 1, cy - 1, 3, c);
+    gfxh::hline(g, cx - 2, cy, 5, c);
+    gfxh::hline(g, cx - 1, cy + 1, 3, c);
+    gfxh::hline(g, cx, cy + 2, 1, c);
+    // rays
     gfxh::px(g, cx, cy - 4, c);
     gfxh::px(g, cx, cy + 4, c);
     gfxh::px(g, cx - 4, cy, c);
@@ -217,104 +356,76 @@ static void drawSun(LedFB_GFX* g, int cx, int cy, uint16_t c){
     gfxh::px(g, cx + 3, cy + 3, c);
 }
 
-static void drawMoon(LedFB_GFX* g, int cx, int cy, uint16_t c){
-    gfxh::fillCircle(g, cx, cy, 4, c);
-    gfxh::fillCircle(g, cx + 2, cy - 1, 3, 0);
+static void drawBigMoon(LedFB_GFX* g, int cx, int cy, uint16_t c){
+    gfxh::fillCircle(g, cx, cy, 5, c);
+    gfxh::fillCircle(g, cx + 2, cy - 1, 4, 0);
 }
 
-static void drawWeatherIcon(LedFB_GFX* g, int x, int y, int id, bool night){
-    // Icon box 12x12 at (x,y)
+// Weather icon in the left box x=2..24, y=34..48.
+static void drawWeatherIcon(LedFB_GFX* g, int id, bool night){
     if (id >= 200 && id < 300){             // thunderstorm
-        drawCloud(g, x, y, COL_WHITE);
-        gfxh::line(g, x + 7, y + 7, x + 4, y + 11, COL_YELLOW);
-        gfxh::line(g, x + 4, y + 11, x + 8, y + 11, COL_YELLOW);
+        drawBigCloud(g, 2, 36, COL_WHITE);
+        gfxh::line(g, 14, 46, 11, 49, COL_YELLOW);
+        gfxh::hline(g, 11, 49, 4, COL_YELLOW);
         return;
     }
     if (id >= 300 && id < 600){             // rain / drizzle
-        drawCloud(g, x, y, COL_WHITE);
-        gfxh::vline(g, x + 3, y + 8, 3, COL_BLUE);
-        gfxh::vline(g, x + 6, y + 8, 3, COL_BLUE);
-        gfxh::vline(g, x + 9, y + 8, 3, COL_BLUE);
+        drawBigCloud(g, 2, 35, COL_WHITE);
+        gfxh::vline(g, 6, 45, 3, COL_BLUE);
+        gfxh::vline(g, 11, 46, 3, COL_BLUE);
+        gfxh::vline(g, 16, 45, 3, COL_BLUE);
         return;
     }
     if (id >= 600 && id < 700){             // snow
-        drawCloud(g, x, y, COL_WHITE);
-        gfxh::px(g, x + 3, y + 9, COL_WHITE);
-        gfxh::px(g, x + 6, y + 10, COL_WHITE);
-        gfxh::px(g, x + 9, y + 9, COL_WHITE);
+        drawBigCloud(g, 2, 35, COL_WHITE);
+        gfxh::px(g, 6, 46, COL_WHITE);  gfxh::px(g, 6, 48, COL_WHITE);
+        gfxh::px(g, 11, 47, COL_WHITE);
+        gfxh::px(g, 16, 46, COL_WHITE); gfxh::px(g, 16, 48, COL_WHITE);
         return;
     }
     if (id >= 700 && id < 800){             // fog / wind
-        gfxh::hline(g, x + 1, y + 2, 10, COL_SOFT);
-        gfxh::hline(g, x, y + 5, 12, COL_WHITE);
-        gfxh::hline(g, x + 2, y + 8, 9, COL_SOFT);
+        gfxh::hline(g, 4, 37, 10, COL_SOFT);
+        gfxh::hline(g, 2, 40, 14, COL_WHITE);
+        gfxh::hline(g, 5, 43, 10, COL_SOFT);
+        gfxh::hline(g, 3, 46, 12, COL_SOFT);
         return;
     }
-    if (id == 800){
-        if (night) drawMoon(g, x + 6, y + 6, COL_SOFT);
-        else drawSun(g, x + 6, y + 6, COL_YELLOW);
+    if (id == 800){                         // clear
+        if (night) drawBigMoon(g, 13, 40, COL_SOFT);
+        else drawBigSun(g, 13, 40, COL_YELLOW);
         return;
     }
-    if (id == 801 || id == 802){            // partly cloudy
-        if (night) drawMoon(g, x + 8, y + 3, COL_SOFT);
-        else drawSun(g, x + 8, y + 3, COL_YELLOW);
-        drawCloud(g, x, y + 4, COL_WHITE);
+    if (id == 801 || id == 802){            // partly cloudy (reference image)
+        drawBigSun(g, 18, 38, COL_YELLOW);
+        drawBigCloud(g, 2, 38, COL_WHITE);
         return;
     }
-    drawCloud(g, x, y + 2, COL_WHITE);      // overcast
+    drawBigCloud(g, 3, 37, COL_WHITE);      // overcast
 }
 
-// 3x5 digit scaled 2x2 (6x10 px).
-static void drawTempDigit2x(LedFB_GFX* g, uint8_t d, int x, int y, uint16_t c){
-    const uint8_t* gl = kDigits3x5[d % 10];
-    for (int col = 0; col < 3; ++col){
-        uint8_t bits = gl[col];
-        for (int row = 0; row < 5; ++row)
-            if (bits & (1u << row))
-                gfxh::fillRect(g, x + col * 2, y + row * 2, 2, 2, c);
+static void drawWeather(LedFB_GFX* g, bool valid, int id, bool night,
+                        float temp, float tmin, float tmax){
+    drawWeatherIcon(g, valid ? id : 801, night);
+    if (valid){
+        drawTempCurrent(g, 37, 37, (int)lroundf(temp), COL_WHITE);
+        // red up triangle at x=39..41, y=37..39
+        gfxh::px(g, 40, 37, COL_RED);
+        gfxh::hline(g, 39, 38, 3, COL_RED);
+        gfxh::hline(g, 39, 39, 3, COL_RED);
+        drawTempSmall(g, 36, (int)lroundf(tmax), COL_RED);
+        // blue down triangle at x=39..41, y=43..45
+        gfxh::hline(g, 39, 43, 3, COL_BLUE);
+        gfxh::hline(g, 39, 44, 3, COL_BLUE);
+        gfxh::px(g, 40, 45, COL_BLUE);
+        drawTempSmall(g, 42, (int)lroundf(tmin), COL_BLUE);
+    } else {
+        // placeholder "--°"
+        gfxh::fillRect(g, 23, 40, 3, 2, COL_WHITE);
+        gfxh::fillRect(g, 29, 40, 3, 2, COL_WHITE);
+        gfxh::px(g, 35, 38, COL_WHITE); gfxh::px(g, 36, 38, COL_WHITE); gfxh::px(g, 37, 38, COL_WHITE);
+        gfxh::px(g, 35, 39, COL_WHITE);                               gfxh::px(g, 37, 39, COL_WHITE);
+        gfxh::px(g, 35, 40, COL_WHITE); gfxh::px(g, 36, 40, COL_WHITE); gfxh::px(g, 37, 40, COL_WHITE);
     }
-}
-
-static void drawTempCurrent(LedFB_GFX* g, int x, int y, int val, uint16_t c){
-    bool neg = val < 0;
-    if (val < -99) val = -99;
-    if (val > 99) val = 99;
-    int av = neg ? -val : val;
-    if (neg){
-        gfxh::fillRect(g, x, y + 4, 3, 2, c);
-        x += 4;
-    }
-    if (av >= 10){
-        drawTempDigit2x(g, av / 10, x, y, c);
-        x += 6;
-    }
-    drawTempDigit2x(g, av % 10, x, y, c);
-    x += 6;
-    // small degree ring (3x3)
-    gfxh::px(g, x + 1, y + 1, c); gfxh::px(g, x + 2, y + 1, c);
-    gfxh::px(g, x + 1, y + 2, c); gfxh::px(g, x + 2, y + 3, c);
-    gfxh::px(g, x + 1, y + 3, c);
-}
-
-static void drawTempSmall(LedFB_GFX* g, int x, int y, int val, uint16_t c){
-    bool neg = val < 0;
-    if (val < -99) val = -99;
-    if (val > 99) val = 99;
-    int av = neg ? -val : val;
-    if (neg){
-        gfxh::fillRect(g, x, y + 2, 2, 1, c);
-        x += 3;
-    }
-    if (av >= 10){
-        drawSmallDigit(g, av / 10, x, y, c);
-        x += 4;
-    }
-    drawSmallDigit(g, av % 10, x, y, c);
-    x += 3;
-    // tiny degree (2x2 ring)
-    gfxh::px(g, x, y, c);
-    gfxh::px(g, x + 1, y, c);
-    gfxh::px(g, x, y + 1, c);
 }
 
 } // namespace
@@ -532,12 +643,9 @@ void CalendarModule::_poll(){
         if (fetched.length()){
             _fetched_holiday = fetched;
             _fetched_day = daykey;
-        } else {
-            // Do not keep showing yesterday's holiday after a day change.
-            if (_fetched_day != daykey){
-                _fetched_holiday = "";
-                _fetched_day = daykey;
-            }
+        } else if (_fetched_day != daykey){
+            _fetched_holiday = "";
+            _fetched_day = daykey;
         }
     }
 
@@ -553,46 +661,6 @@ void CalendarModule::_poll(){
     }
 
     setInterval(300000UL); // wake every 5 min; actual weather refresh ~15 min
-}
-
-void CalendarModule::_ensure_holiday_mask(const String& text){
-    if (_hol_mask && text == _hol_drawn) return;
-    _hol_drawn = text;
-    int cp = utf8Count(text.c_str());
-    _hol_px = cp * 5;
-    _hol_mask_w = _hol_px + 8;
-    if (_hol_mask_w < 77) _hol_mask_w = 77;
-    _hol_mask = std::make_unique<Arduino_Canvas_Mono>(_hol_mask_w, 7, nullptr);
-    if (!_hol_mask->begin()) { _hol_mask.reset(); return; }
-    _hol_mask->fillScreen(0);
-    _hol_mask->setFont(fonts[0]);
-    _hol_mask->setUTF8Print(true);
-    _hol_mask->setTextWrap(false);
-    _hol_mask->setTextColor(0xFFFF);
-    _hol_mask->setCursor(2, 6);
-    _hol_mask->print(text);
-}
-
-void CalendarModule::_draw_weather(LedFB_GFX* gfx) const{
-    // Weather icon 12x12 at x=0, y=33; current temp at x=12, y=35;
-    // high/low right column x=31..47 (red up triangle, blue down triangle).
-    drawWeatherIcon(gfx, 0, 33, _w_valid ? _w_id : 801, _w_night);
-    if (_w_valid){
-        int temp = (int)lroundf(_w_temp);
-        drawTempCurrent(gfx, 12, 35, temp, COL_WHITE);
-        gfxh::fillTriangle(gfx, 32, 34, 31, 37, 33, 37, COL_RED);
-        drawTempSmall(gfx, 35, 34, (int)lroundf(_w_tmax), COL_RED);
-        gfxh::fillTriangle(gfx, 31, 40, 33, 40, 32, 43, COL_BLUE);
-        drawTempSmall(gfx, 35, 39, (int)lroundf(_w_tmin), COL_BLUE);
-    } else {
-        gfxh::fillRect(gfx, 12, 39, 3, 2, COL_WHITE);
-        gfxh::fillRect(gfx, 17, 39, 3, 2, COL_WHITE);
-        gfxh::px(gfx, 23, 36, COL_WHITE);
-        gfxh::px(gfx, 24, 36, COL_WHITE);
-        gfxh::px(gfx, 23, 37, COL_WHITE);
-        gfxh::px(gfx, 24, 38, COL_WHITE);
-        gfxh::px(gfx, 23, 38, COL_WHITE);
-    }
 }
 
 void CalendarModule::_draw(LedFB_GFX* gfx){
@@ -612,7 +680,7 @@ void CalendarModule::_draw(LedFB_GFX* gfx){
 
     gfx->fillScreen(0);
 
-    // ---- left: big clock (5x7 glyphs scaled 2x3) ----
+    // ---- left: big clock (5x7 glyphs, 17 px tall) ----
     int hh = t.tm_hour;
     if (!_use24h){
         hh %= 12;
@@ -622,166 +690,107 @@ void CalendarModule::_draw(LedFB_GFX* gfx){
         (uint8_t)(hh / 10), (uint8_t)(hh % 10),
         (uint8_t)(t.tm_min / 10), (uint8_t)(t.tm_min % 10)
     };
-    static const int16_t bx[4] = {1, 12, 27, 38};
+    static const int16_t bx[4] = {4, 15, 29, 40};
     for (int i = 0; i < 4; ++i)
-        drawDigitScaled(gfx, dig[i], bx[i], 1, 2, 3, COL_WHITE);
+        drawClockDigit(gfx, dig[i], bx[i], 5, COL_WHITE);
     if (!_blink_colon || ((nowms / 500U) & 1U) == 0){
-        gfxh::fillRect(gfx, 23, 7, 3, 3, COL_WHITE);
-        gfxh::fillRect(gfx, 23, 14, 3, 3, COL_WHITE);
+        gfxh::fillRect(gfx, 26, 8, 3, 3, COL_WHITE);
+        gfxh::fillRect(gfx, 26, 16, 3, 3, COL_WHITE);
     }
 
     // ---- left: date line ("Вт, 16 дек") ----
-    int date_key = ((year * 12 + t.tm_mon) * 32 + t.tm_mday) * 2 + (ru ? 1 : 0);
-    if (!_date_mask || date_key != _date_key){
-        _date_mask = std::make_unique<Arduino_Canvas_Mono>(50, 8, nullptr);
-        if (_date_mask->begin()){
-            _date_mask->fillScreen(0);
-            _date_mask->setFont(fonts[0]);
-            _date_mask->setUTF8Print(true);
-            _date_mask->setTextWrap(false);
-            _date_mask->setTextColor(0xFFFF);
-            char buf[48];
-            if (ru)
-                snprintf(buf, sizeof(buf), "%s, %d %s",
-                         kWdShortRu[(t.tm_wday + 7) % 7], t.tm_mday,
-                         kMonthShortRu[(t.tm_mon + 12) % 12]);
-            else
-                snprintf(buf, sizeof(buf), "%s %d %s",
-                         kWdShortEn[(t.tm_wday + 7) % 7], t.tm_mday,
-                         kMonthShortEn[(t.tm_mon + 12) % 12]);
-            int tw = utf8Count(buf) * 5;
-            int tx = (LEFT_W - tw) / 2;
-            if (tx < 0) tx = 0;
-            _date_mask->setCursor(tx, 6);
-            _date_mask->print(buf);
-        }
-        _date_key = date_key;
-    }
-    if (_date_mask)
-        blitMaskSpan(gfx, _date_pos_x, _date_pos_y, _date_mask->getFramebuffer(),
-                     50, 0, 50, 7, COL_SOFT);
+    char datebuf[48];
+    if (ru)
+        snprintf(datebuf, sizeof(datebuf), "%s, %d %s",
+                 kWdShortRu[(t.tm_wday + 7) % 7], t.tm_mday,
+                 kMonthShortRu[(t.tm_mon + 12) % 12]);
+    else
+        snprintf(datebuf, sizeof(datebuf), "%s %d %s",
+                 kWdShortEn[(t.tm_wday + 7) % 7], t.tm_mday,
+                 kMonthShortEn[(t.tm_mon + 12) % 12]);
+    int dtw = textWidth(datebuf);
+    int dtx = (LEFT_W - dtw) / 2 + _date_pos_x;
+    drawText(gfx, dtx, _date_pos_y, datebuf, COL_SOFT);
 
-    // ---- left: dotted separators + weather ----
-    dottedHLine(gfx, 0, 31, LEFT_W, COL_DOT);
-    _draw_weather(gfx);
-    dottedHLine(gfx, 0, 49, LEFT_W, COL_DOT);
-    // rows 50..63 on the left stay free for the MQTT sensors overlay.
+    // ---- left: solid separators + weather ----
+    gfxh::hline(gfx, 2, 32, 49, COL_SOFT);
+    drawWeather(gfx, _w_valid, _w_id, _w_night, _w_temp, _w_tmin, _w_tmax);
+    gfxh::hline(gfx, 2, 50, 49, COL_SOFT);
+    // rows 51..63 on the left stay free for the MQTT sensors overlay.
 
-    // ---- dotted vertical divider ----
-    dottedVLine(gfx, DIV_X, 0, 64, COL_DOT);
+    // ---- solid vertical divider ----
+    gfxh::vline(gfx, DIV_X, 0, 64, COL_SOFT);
 
-    // ---- right: month title + weekday header ----
-    int title_key = ((year * 12 + t.tm_mon) * 2) + (ru ? 1 : 0);
-    if (!_title_mask || title_key != _title_key){
-        _title_mask = std::make_unique<Arduino_Canvas_Mono>(77, 8, nullptr);
-        if (_title_mask->begin()){
-            _title_mask->fillScreen(0);
-            _title_mask->setFont(fonts[0]);
-            _title_mask->setUTF8Print(true);
-            _title_mask->setTextWrap(false);
-            _title_mask->setTextColor(0xFFFF);
-            char title[32];
-            snprintf(title, sizeof(title), "%s %d",
-                     ru ? kMonRu[t.tm_mon] : kMonEn[t.tm_mon], year);
-            int tw = utf8Count(title) * 5;
-            _title_px = tw;
-            int tx = (77 - tw) / 2;
-            if (tx < 0) tx = 0;
-            _title_mask->setCursor(tx, 6);
-            _title_mask->print(title);
-        }
-        _title_key = title_key;
+    // ---- right: month title + chevrons ----
+    char title[32];
+    snprintf(title, sizeof(title), "%s %d",
+             ru ? kMonRu[t.tm_mon] : kMonEn[t.tm_mon], year);
+    int ttw = textWidth(title);
+    int ttx = RIGHT_X + (RIGHT_W - ttw) / 2;
+    drawText(gfx, ttx, 3, title, COL_WHITE);
+    if (ttx >= 62 && ttx + ttw <= 121){
+        drawChevronLeft(gfx, 58, 3, COL_SOFT);
+        drawChevronRight(gfx, 122, 3, COL_SOFT);
     }
-    int hdr_key = ru ? 1 : 0;
-    if (!_hdr_mask || hdr_key != _hdr_key){
-        _hdr_mask = std::make_unique<Arduino_Canvas_Mono>(77, 8, nullptr);
-        if (_hdr_mask->begin()){
-            _hdr_mask->fillScreen(0);
-            _hdr_mask->setFont(fonts[0]);
-            _hdr_mask->setUTF8Print(true);
-            _hdr_mask->setTextWrap(false);
-            _hdr_mask->setTextColor(0xFFFF);
-            const char* const* wd = ru ? kWdHeadRu : kWdHeadEn;
-            for (int c = 0; c < 7; ++c){
-                _hdr_mask->setCursor(c * CELL_W + 1, 6);
-                _hdr_mask->print(wd[c]);
-            }
-        }
-        _hdr_key = hdr_key;
-    }
-    if (_title_mask)
-        blitMaskSpan(gfx, RIGHT_X, 0, _title_mask->getFramebuffer(), 77, 0, 77, 7, COL_WHITE);
-    if (_title_px <= 65){
-        drawChevronLeft(gfx, RIGHT_X + 1, 1, COL_SOFT);
-        drawChevronRight(gfx, RIGHT_X + 73, 1, COL_SOFT);
-    }
-    if (_hdr_mask){
-        const uint8_t* fb = _hdr_mask->getFramebuffer();
-        const int bw = (77 + 7) / 8;
-        for (int j = 0; j < 7; ++j)
-            for (int i = 0; i < 77; ++i)
-                if (fb[j * bw + (i >> 3)] & (0x80 >> (i & 7))){
-                    int col = i / CELL_W;
-                    gfxh::px(gfx, RIGHT_X + i, 7 + j,
-                             (col >= 5) ? COL_RED : COL_SOFT);
-                }
-    }
-    dottedHLine(gfx, RIGHT_X, 14, 77, COL_DOT);
 
-    // ---- right: month grid, white/red 5x7 digits on black ----
+    // ---- right: weekday headers ----
+    const char* const* wd = ru ? kWdHeadRu : kWdHeadEn;
+    for (int c = 0; c < 7; ++c)
+        drawText(gfx, CAL_X + c * CAL_PITCH, 12, wd[c], (c >= 5) ? COL_RED : COL_SOFT);
+    gfxh::hline(gfx, CAL_X, 20, 69, COL_SOFT);
+
+    // ---- right: month grid (3x5 digits, 10 px columns) ----
     const int first = weekdayMon(year, month, 1);
     const int ndays = daysInMonth(year, month);
-    for (int week = 0; week < 6; ++week){
+    const int weeks = (first + ndays + 6) / 7;
+    const int pitch = (weeks <= 5) ? 7 : 6;
+    for (int week = 0; week < weeks; ++week){
+        const int cy = DAY_Y + week * pitch;
         for (int col = 0; col < 7; ++col){
             int day = week * 7 + col - first + 1;
             if (day < 1 || day > ndays) continue;
-            const int cx = RIGHT_X + col * CELL_W;
-            const int cy = DAY_Y + week * 7;
+            const int x0 = CAL_X + col * CAL_PITCH;
             const bool red = isRedDay(year, month, day);
             const bool today = have_local && (day == t.tm_mday);
-            if (today)
-                roundRectOutline(gfx, cx - 1, cy, 12, 7, 2, COL_BLUE);
-            uint16_t color = red ? COL_RED : COL_WHITE;
+            if (today){
+                if (day >= 10)
+                    roundRectOutline(gfx, x0 - 2, cy - 1, 11, 7, 2, COL_BLUE);
+                else
+                    roundRectOutline(gfx, x0 + 1, cy - 1, 7, 7, 2, COL_BLUE);
+            }
+            char dbuf[4];
             if (day >= 10){
-                flipdraw::drawDigitPart(gfx, day / 10, cx, cy, 1, color, 0, 64);
-                flipdraw::drawDigitPart(gfx, day % 10, cx + 5, cy, 1, color, 0, 64);
+                dbuf[0] = (char)('0' + day / 10);
+                dbuf[1] = (char)('0' + day % 10);
+                dbuf[2] = 0;
+                drawText(gfx, x0, cy, dbuf, red ? COL_RED : COL_WHITE);
             } else {
-                flipdraw::drawDigitPart(gfx, day, cx + 3, cy, 1, color, 0, 64);
+                dbuf[0] = (char)('0' + day);
+                dbuf[1] = 0;
+                drawText(gfx, x0 + 3, cy, dbuf, red ? COL_RED : COL_WHITE);
             }
         }
     }
 
-    // ---- right bottom: today's holiday / day ticker ----
+    // ---- right bottom: today's holiday / day ticker (only when known) ----
     String hol;
     if (_holiday_auto && _fetched_day == (year * 10000 + month * 100 + t.tm_mday) &&
         _fetched_holiday.length()){
         hol = _fetched_holiday;
     } else if (_holiday_manual.length()){
         hol = _holiday_manual;
-    } else if (have_local){
-        char buf[64];
-        if (ru)
-            snprintf(buf, sizeof(buf), "%d %s", t.tm_mday,
-                     datefmt::ru_mon_full[(t.tm_mon + 12) % 12]);
-        else
-            snprintf(buf, sizeof(buf), "%d %s", t.tm_mday,
-                     datefmt::en_mon_full[(t.tm_mon + 12) % 12]);
-        hol = buf;
     }
     if (hol.length()){
-        _ensure_holiday_mask(hol);
-        if (_hol_mask){
-            const uint8_t* fb = _hol_mask->getFramebuffer();
-            if (_hol_px <= 73){
-                int startX = RIGHT_X + (77 - _hol_px) / 2;
-                blitMaskSpan(gfx, startX, BOTTOM_Y, fb, _hol_mask_w, 2,
-                             _hol_px, 7, COL_SOFT);
-            } else {
-                int total = 77 + _hol_px + 12;
-                int off = (int)((nowms * 20UL / 1000UL) % (uint32_t)total);
-                blitMaskSpan(gfx, RIGHT_X, BOTTOM_Y, fb, _hol_mask_w,
-                             2 + off - 77, 77, 7, COL_SOFT);
-            }
+        const char* txt = hol.c_str();
+        int hw = textWidth(txt);
+        if (hw <= TICK_W){
+            int hx = TICK_X + (TICK_W - hw) / 2;
+            drawText(gfx, hx, 58, txt, COL_SOFT, TICK_X, TICK_X + TICK_W - 1);
+        } else {
+            int total = TICK_W + hw + 12;
+            int off = (int)((nowms * 20UL / 1000UL) % (uint32_t)total);
+            int hx = TICK_X + TICK_W - off;
+            drawText(gfx, hx, 58, txt, COL_SOFT, TICK_X, TICK_X + TICK_W - 1);
         }
     }
 }
