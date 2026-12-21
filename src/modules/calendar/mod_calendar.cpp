@@ -33,8 +33,14 @@ static constexpr uint16_t COL_RED   = 0xF800;
 static constexpr uint16_t COL_BLUE  = 0x04FF; // today outline / rain drops
 static constexpr uint16_t COL_YELLOW= 0xFFE0;
 static constexpr uint16_t COL_ORANGE= 0xFC60;
-static constexpr uint16_t COL_MOON_DARK = 0x1127;
-static constexpr uint16_t COL_MOON_LIGHT= 0xBEFF;
+// Moon palette sampled from the reference artwork:
+// white-blue highlight #e0f4fa, light blue #98bddf, crater blue #3c5e85,
+// dark navy shadow #05111f.
+static constexpr uint16_t COL_MOON_HI    = 0xE7BF; // (230,246,255)
+static constexpr uint16_t COL_MOON_LIGHT = 0x9DFC; // (156,190,230)
+static constexpr uint16_t COL_MOON_MID   = 0x3AF0; // (57,93,131)
+static constexpr uint16_t COL_MOON_DARK  = 0x0884; // (8,16,33)
+static constexpr uint16_t COL_MOON_DARK2 = 0x08A5; // (8,20,41)
 static constexpr uint16_t COL_ANIM_CLOUD_BLUE = 0x54BF;
 static constexpr uint16_t COL_ANIM_CLOUD_DARK = 0x2A4D;
 static constexpr uint16_t COL_ANIM_WATER = 0x08C7;
@@ -563,9 +569,40 @@ static AstroData computeAstro(time_t now, const struct tm& t, float lat, float l
     return a;
 }
 
+// Packed 25x25 (2 bits per pixel) lunar surface brightness map for the big
+// moon (r=12): 3 = white-blue highland, 2 = light blue, 1 = crater/terminator
+// blue. Extracted from the reference artwork; shadow side is mirrored.
+static const uint8_t MOON_SHADE[25][7] = {
+    {0x00,0x00,0x00,0x03,0x00,0x00,0x00},
+    {0x00,0x00,0xFF,0x5A,0x01,0x00,0x00},
+    {0x00,0xF0,0xBF,0xF6,0x3F,0x00,0x00},
+    {0x00,0xFC,0xAF,0xE5,0xFF,0x00,0x00},
+    {0x00,0xFF,0x6B,0xA5,0xFF,0x03,0x00},
+    {0xC0,0xBF,0x6A,0xA5,0xFA,0x0F,0x00},
+    {0xF0,0xAF,0x6A,0xA6,0xEA,0x3F,0x00},
+    {0xF0,0x9B,0x6A,0xA7,0x9A,0x3F,0x00},
+    {0xFC,0x5B,0x5A,0x96,0x96,0xFF,0x00},
+    {0xFC,0x6B,0xAE,0xEA,0xA6,0xFF,0x00},
+    {0xFC,0xAB,0x9A,0x9A,0xAA,0xFF,0x00},
+    {0xFC,0xFE,0xDA,0x9E,0xFE,0xFE,0x00},
+    {0x7D,0xFA,0x9A,0x9B,0xBE,0xF6,0x01},
+    {0xBC,0xD5,0x9B,0x9A,0x5F,0xF9,0x00},
+    {0xFC,0xB9,0x9A,0x9A,0xBA,0xFD,0x00},
+    {0xFC,0x7F,0x6A,0xA6,0xF6,0xFF,0x00},
+    {0xFC,0x6F,0xA9,0xAA,0xE5,0xFF,0x00},
+    {0xF0,0x6F,0xF9,0xBF,0xE5,0x3F,0x00},
+    {0xF0,0xBF,0xBE,0xF9,0xFA,0x3F,0x00},
+    {0xC0,0xFF,0xBF,0xF9,0xFF,0x0F,0x00},
+    {0x00,0xFF,0xBF,0xF5,0xFF,0x03,0x00},
+    {0x00,0xFC,0xFF,0xDA,0xFF,0x00,0x00},
+    {0x00,0xF0,0xFF,0x5A,0x3F,0x00,0x00},
+    {0x00,0x00,0xFF,0xAF,0x01,0x00,0x00},
+    {0x00,0x00,0x00,0x03,0x00,0x00,0x00},
+};
+
 // Pixel moon: phase terminator as a half-ellipse, left or right illuminated.
 static void drawMoonShape(LedFB_GFX* g, int cx, int cy, int r,
-                          bool leftLit, float k, bool big){
+                          bool leftLit, float k){
     for (int dy = -r; dy <= r; ++dy){
         for (int dx = -r; dx <= r; ++dx){
             int d2 = dx * dx + dy * dy;
@@ -573,9 +610,32 @@ static void drawMoonShape(LedFB_GFX* g, int cx, int cy, int r,
             float yy = sqrtf((double)(r * r - dy * dy)) / (double)r;
             float nx = (double)dx / (double)r;
             bool lit = leftLit ? (nx <= k * yy) : (nx >= -k * yy);
-            uint16_t c = lit
-                ? ((big && d2 > (r - 2) * (r - 2)) ? COL_WHITE : COL_MOON_LIGHT)
-                : COL_MOON_DARK;
+
+            // sample the shaded surface map (scaled for mini phase icons)
+            int ix = dx + 12, iy = dy + 12;
+            if (r != 12){
+                float sc = 12.0f / (float)r;
+                ix = (int)lroundf(dx * sc) + 12;
+                iy = (int)lroundf(dy * sc) + 12;
+                if (ix < 0) ix = 0; else if (ix > 24) ix = 24;
+                if (iy < 0) iy = 0; else if (iy > 24) iy = 24;
+            }
+            int level = (MOON_SHADE[iy][ix >> 2] >> ((ix & 3) * 2)) & 3;
+            if (level == 0) level = 1;
+
+            uint16_t c;
+            if (lit){
+                if (r == 12){
+                    // soften the terminator edge (2 px) into light/crater blue
+                    float margin = leftLit ? (k * yy - nx) : (nx + k * yy);
+                    if (margin < 0.09f) level = 1;
+                    else if (margin < 0.22f && level > 2) level = 2;
+                }
+                c = (level == 3) ? COL_MOON_HI
+                    : (level == 2 ? COL_MOON_LIGHT : COL_MOON_MID);
+            } else {
+                c = (level >= 2) ? COL_MOON_DARK2 : COL_MOON_DARK;
+            }
             gfxh::px(g, cx + dx, cy + dy, c);
         }
     }
@@ -766,7 +826,7 @@ static void drawAnimSunScene(LedFB_GFX* g, bool sunset, uint32_t nowms){
 static void drawAnimMoonScene(LedFB_GFX* g, float phase, float illumF, uint32_t nowms){
     float t = nowms / 1000.0f;
     drawAnimStars(g, ANIM_X0, ANIM_Y0, t, 255, 60, 86);
-    drawMoonShape(g, 74, 17, 12, phase >= 0.5f, 2.0f * illumF - 1.0f, true);
+    drawMoonShape(g, 74, 17, 12, phase >= 0.5f, 2.0f * illumF - 1.0f);
     int span = 40;
     int c1 = 52 + (int)fmodf(nowms / 135.0f, (float)span);
     animCloudSmall(g, c1, 30, COL_ANIM_CLOUD_DARK, 60, 21, 86, 34);
@@ -853,7 +913,7 @@ static void drawLunarScreen(LedFB_GFX* g, const struct tm& t, time_t now_t,
         for (int i = 0; i < 5; ++i){
             int cx = 91 + i * 8, cy = 25;
             if (i == best) roundRectOutline(g, cx - 4, cy - 4, 9, 9, 2, COL_BLUE);
-            drawMoonShape(g, cx, cy, 3, true, kMiniPct[i] * 0.02f - 1.0f, false);
+            drawMoonShape(g, cx, cy, 3, true, kMiniPct[i] * 0.02f - 1.0f);
         }
     }
 

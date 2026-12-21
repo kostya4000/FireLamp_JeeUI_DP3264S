@@ -1,5 +1,20 @@
 # Change Log
 
+## 4.2.60
+ - Lunar Clock moon now matches the reference palette and shading:
+   - four-tone color ramp sampled from the reference artwork: white-blue
+     highlight `#e0f4fa` (RGB565 0xE7BF), light blue `#98bddf` (0x9DFC),
+     crater blue `#3c5e85` (0x3AF0), dark navy shadow `#05111f` (0x0884)
+     with subtle lighter shadow mottling (0x08A5);
+   - 25×25 packed (2 bpp, 175 bytes) lunar surface brightness map reproduces
+     craters/maria and limb highlights instead of the previous flat blue fill
+     with a pure-white ring;
+   - terminator edge softened over 2 px into light/crater blue;
+   - mini phase icons use the same palette;
+   - phase percentage text switches to the reference light blue;
+   - previously `COL_MOON_LIGHT` (0xBEFF) was too saturated and flat and the
+     dark side was too bright/blue, hence the visible color mismatch.
+
 ## 4.2.59
  - Calendar → Lunar Clock: animated top-right scenes (`lunar_scene`):
    - Moon + drifting clouds: accurate moon phase, twinkling stars, two cloud
