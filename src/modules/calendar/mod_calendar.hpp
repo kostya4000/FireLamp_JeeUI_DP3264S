@@ -24,6 +24,7 @@ class CalendarModule : public GenericModule, public Task {
     int16_t _date_pos_y{25};
     uint8_t _text_font{255};   // 255 = built-in pixel 3x5, else index in fonts[]
     uint8_t _mode{0};          // 0 = month calendar, 1 = Lunar Clock
+    uint8_t _lunar_scene{0};   // 0 = moon+clouds, 1 = sunrise, 2 = sunset, 3 = auto
     float _lat{55.75f};        // observer latitude for sun times
     float _lon{37.62f};        // observer longitude (east positive)
 

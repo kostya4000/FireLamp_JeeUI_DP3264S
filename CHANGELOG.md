@@ -1,5 +1,19 @@
 # Change Log
 
+## 4.2.59
+ - Calendar → Lunar Clock: animated top-right scenes (`lunar_scene`):
+   - Moon + drifting clouds: accurate moon phase, twinkling stars, two cloud
+     layers moving in opposite directions (cloud shape and star twinkle
+     adapted from Weather clock);
+   - Sunrise cycle (16 s): stars fade, horizon glow purple→red→orange→yellow,
+     sun rises with rotating rays, drifting clouds, blue water with shimmering
+     reflection; drawn in panel x=60..127,y=2..34;
+   - Sunset cycle (16 s): reverse — sun descends and reddens, stars appear,
+     reflection fades;
+   - Auto mode: sunrise scene ±45 min around sunrise, sunset ±45 min around
+     sunset, moon scene otherwise.
+   - WebUI select «Анимация Lunar Clock»; calendar config key `lunar_scene`.
+
 ## 4.2.58
  - OmniCron can schedule any module/display screen, not just the clock:
    - new module command events `modWeatherClock`, `modCalendar`,
