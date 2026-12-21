@@ -27,7 +27,13 @@ static constexpr uint16_t COL_RED     = 0xF800;
 static constexpr uint16_t COL_GREEN   = 0x07E0;
 static constexpr uint16_t COL_YELLOW  = 0xFFE0;
 static constexpr uint16_t COL_CARD_LINE = 0x2945; // card border/hinge
-static constexpr uint16_t COL_GRID      = 0x2945; // dim table lines
+// Filled light calendar tiles with black digits (high contrast on LED panel).
+static constexpr uint16_t COL_TILE_EVEN  = 0xFFFF; // white
+static constexpr uint16_t COL_TILE_ODD   = 0xCE79; // light gray
+static constexpr uint16_t COL_TILE_RED_E = 0xF800; // bright red
+static constexpr uint16_t COL_TILE_RED_O = 0xE000; // slightly darker red
+static constexpr uint16_t COL_HDR_TILE   = 0xCE79;
+static constexpr uint16_t COL_TODAY      = 0x07E0; // green highlight
 
 // Calendar screen layout for 128x64 (swap_sides flips left/right blocks):
 // clock block 58 px wide, calendar block 70 px wide, bottom line 8 px high.
@@ -396,9 +402,10 @@ void CalendarModule::_draw(LedFB_GFX* gfx){
     const bool colon_on = (!_blink_colon || ((nowms / 500U) & 1U) == 0);
 
     if (_clock_type == 0){
-        // Flip Clock stacked like the digital style: HH cards in the top row,
-        // MM cards in the bottom row, digits 3x (15x21) on black cards with a
-        // dim border so white digits always contrast with the background.
+        // Smaller Flip Clock stacked like the digital style: HH cards on the
+        // top row, MM cards on the bottom row. Cards 22x17 with 2x digits
+        // (10x14); when placed on the right (swap_sides) the block is shifted
+        // down leaving the top 12 px free for MQTT sensor lines.
         if (_reset){
             memcpy(_fc_cur, dig, 4);
             memcpy(_fc_from, dig, 4);
@@ -423,23 +430,24 @@ void CalendarModule::_draw(LedFB_GFX* gfx){
             if (el >= CAL_ANIM_MS) _anim = false;
             else phase = (float)el / (float)CAL_ANIM_MS;
         }
+        const int top_y = _swap_sides ? 12 : 8;
         for (int i = 0; i < 4; ++i){
-            const int cx = clock_x + ((i & 1) ? 30 : 4);
-            const int cy = (i < 2) ? 0 : 32;
-            const int dx = cx + 4;
+            const int cx = clock_x + ((i & 1) ? 30 : 6);
+            const int cy = top_y + ((i < 2) ? 0 : 23);
+            const int dx = cx + 6;
             const int dy = cy + 1;
-            flipdraw::fillRoundRect(gfx, cx, cy, 24, 24, 2, COL_CARD_LINE);
-            flipdraw::fillRoundRect(gfx, cx + 1, cy + 1, 22, 22, 1, 0);
+            flipdraw::fillRoundRect(gfx, cx, cy, 22, 17, 2, COL_CARD_LINE);
+            flipdraw::fillRoundRect(gfx, cx + 1, cy + 1, 20, 15, 1, 0);
             if (_anim && _fc_from[i] != _fc_cur[i])
-                flipdraw::drawFlippingDigit(gfx, _fc_from[i], _fc_cur[i], dx, dy, 3,
-                                            COL_WHITE, cy, 24, cy + 12, phase);
+                flipdraw::drawFlippingDigit(gfx, _fc_from[i], _fc_cur[i], dx, dy, 2,
+                                            COL_WHITE, cy, 17, cy + 8, phase);
             else
-                flipdraw::drawDigitPart(gfx, _fc_cur[i], dx, dy, 3, COL_WHITE, 0, 64);
-            gfxh::hline(gfx, cx + 1, cy + 12, 22, COL_CARD_LINE);
+                flipdraw::drawDigitPart(gfx, _fc_cur[i], dx, dy, 2, COL_WHITE, 0, 64);
+            gfxh::hline(gfx, cx + 1, cy + 8, 20, COL_CARD_LINE);
         }
         if (colon_on){
-            gfxh::fillRect(gfx, clock_x + 28, 25, 2, 2, COL_WHITE);
-            gfxh::fillRect(gfx, clock_x + 28, 29, 2, 2, COL_WHITE);
+            gfxh::fillRect(gfx, clock_x + 28, top_y + 18, 2, 2, COL_WHITE);
+            gfxh::fillRect(gfx, clock_x + 28, top_y + 21, 2, 2, COL_WHITE);
         }
     } else if (_clock_type == 1){
         // Digital clock: HH on top, MM below, 5x7 digits scaled 3x.
@@ -465,41 +473,39 @@ void CalendarModule::_draw(LedFB_GFX* gfx){
     if (_title_mask)
         blitMaskSpan(gfx, cal_x, CAL_Y_TITLE, _title_mask->getFramebuffer(),
                      70, 0, 70, 7, COL_YELLOW);
+    // Filled weekday header tiles (black labels); weekend tiles red.
+    for (int c = 0; c < 7; ++c){
+        uint16_t bg = (c >= 5) ? COL_TILE_RED_E : COL_HDR_TILE;
+        gfxh::fillRect(gfx, cal_x + c * CAL_CELL_W, CAL_Y_HDR, 9, 7, bg);
+    }
     if (_hdr_mask){
         const uint8_t* fb = _hdr_mask->getFramebuffer();
         const int bw = (70 + 7) / 8;
         for (int j = 0; j < 7; ++j)
             for (int i = 0; i < 70; ++i)
-                if (fb[j * bw + (i >> 3)] & (0x80 >> (i & 7))){
-                    int col = i / CAL_CELL_W;
-                    gfxh::px(gfx, cal_x + i, CAL_Y_HDR + j,
-                             (col >= 5) ? COL_RED : COL_WHITE);
-                }
+                if (fb[j * bw + (i >> 3)] & (0x80 >> (i & 7)))
+                    gfxh::px(gfx, cal_x + i, CAL_Y_HDR + j, 0);
     }
 
-    // Table: black cells with dim 1px grid lines; digits are drawn on top so
-    // white/red numerals stay high-contrast and readable.
-    for (int c = 0; c < 7; ++c)
-        gfxh::vline(gfx, cal_x + c * CAL_CELL_W, CAL_Y_DAYS, 43, COL_GRID);
-    for (int w = 0; w <= 6; ++w)
-        gfxh::hline(gfx, cal_x, CAL_Y_DAYS + w * CAL_ROW_H, 70, COL_GRID);
-
+    // Calendar table: every day cell is filled (light / red weekends) with
+    // black digits; alternating shades mark weeks.
     const int first = weekdayMon(year, month, 1);
     const int ndays = daysInMonth(year, month);
     const bool have_local = (now_t >= 1700000000);
     for (int week = 0; week < 6; ++week){
+        const bool odd = (week & 1) != 0;
         for (int col = 0; col < 7; ++col){
             int day = week * 7 + col - first + 1;
             if (day < 1 || day > ndays) continue;
-            const int lineX = cal_x + col * CAL_CELL_W;
-            const int lineY = CAL_Y_DAYS + week * CAL_ROW_H;
-            const int tx = lineX + 1;
-            const int ty = lineY;
+            const int tx = cal_x + col * CAL_CELL_W;
+            const int ty = CAL_Y_DAYS + week * CAL_ROW_H;
             const bool red = isRedDay(year, month, day);
             const bool today = have_local && (day == t.tm_mday);
-            if (today)
-                gfxh::fillRect(gfx, tx, ty, 9, 7, red ? COL_RED : COL_GREEN);
-            drawCalDate(gfx, day, tx, ty, today ? 0 : (red ? COL_RED : COL_WHITE));
+            uint16_t bg = red ? (odd ? COL_TILE_RED_O : COL_TILE_RED_E)
+                              : (odd ? COL_TILE_ODD : COL_TILE_EVEN);
+            if (today) bg = COL_TODAY;
+            gfxh::fillRect(gfx, tx, ty, 9, 7, bg);
+            drawCalDate(gfx, day, tx, ty, 0);
         }
     }
 

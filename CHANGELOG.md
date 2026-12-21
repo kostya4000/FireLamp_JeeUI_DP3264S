@@ -1,5 +1,14 @@
 # Change Log
 
+## 4.2.47
+ - Calendar readability: restored filled day/header cells with black digits —
+   light tiles (`0xFFFF`/`0xCE79`) for weekdays, bright red tiles
+   (`0xF800`/`0xE000`) for weekends/holidays, green tile (`0x07E0`) for today,
+   all with black 4×7 digits and black weekday labels
+ - Flip clock in calendar made smaller: stacked 22×17 cards with 2× digits
+   (10×14); when placed on the right (swap_sides) it is shifted down 12 px so
+   the top area stays free for MQTT sensor overlay lines
+
 ## 4.2.46
  - Calendar module visibility and layout fixes:
    - high-contrast rendering everywhere: black backgrounds for flip cards and
