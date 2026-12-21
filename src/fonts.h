@@ -106,12 +106,23 @@ inline int fontBaselineY(uint8_t font_index, int canvas_h, int shift_y = 0) {
   return y < 0 ? 0 : y;
 }
 
-// Pixels reserved below the baseline for this font. Text rendered with
-// fontBaselineY() sits this many pixels higher inside its bitmap; overlays
-// that must keep the historical on-screen position add this offset back to
-// the mask's top Y when drawing it.
+// Pixels reserved below the baseline for this font.
 inline int fontBottomPad(uint8_t font_index) {
   return font_index < fonts_bottom_pad.size() ? fonts_bottom_pad[font_index] : 0;
+}
+
+// Full glyph cell height (U8g2 font header byte 10, max_char_height).
+inline int fontHeight(uint8_t font_index) {
+  if (font_index >= fonts.size()) font_index = 0;
+  const uint8_t *f = fonts[font_index];
+  return f ? (int)f[10] : 8;
+}
+
+// Maximum ascent above the baseline (U8g2 font header byte 13, ascent_A).
+inline int fontAscent(uint8_t font_index) {
+  if (font_index >= fonts.size()) font_index = 0;
+  const uint8_t *f = fonts[font_index];
+  return f ? (int)(int8_t)f[13] : 6;
 }
 
 // array of available Adafruit fonts

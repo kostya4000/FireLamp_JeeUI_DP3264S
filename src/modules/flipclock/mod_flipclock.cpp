@@ -320,12 +320,29 @@ void FlipClockModule::_draw(LedFB_GFX* gfx){
         if (ru && cyr && !(fi == 0 || fi == 1 || fi == 2 || fi == 20)) fi = 0;
         if (fi >= fonts.size()) fi = 0;
 
+        int shift = _date_yoff;
+        int topInset = shift > 0 ? shift : 0;
+        int asc = fontAscent(fi);
+        int fontH = fontHeight(fi);
+        int glyphH = asc + fontBottomPad(fi) + 1;
+        if (fontH < glyphH) fontH = glyphH;
+        int needH = topInset + fontH;
+        if (needH < (int)_date_h) needH = (int)_date_h;
+        int oy = _date_y + (shift < 0 ? shift : 0);
+        if (!_date_mask || _date_mask->width() != _date_w || _date_mask->height() != needH){
+            _date_mask = std::make_unique<Arduino_Canvas_Mono>(_date_w, needH, nullptr);
+            if (_date_mask->begin()){
+                _date_mask->setTextWrap(false);
+                _date_mask->setUTF8Print(true);
+            }
+        }
+        if (!_date_mask) return;
         _date_mask->fillScreen(0);
         _date_mask->setFont(fonts[fi]);
-        _date_mask->setCursor(_date_xoff, fontBaselineY(fi, _date_h, _date_yoff));
+        _date_mask->setCursor(_date_xoff, topInset + asc);
         _date_mask->print(buf);
 
-        gfx->drawBitmap_bgfade(_date_x, _date_y + fontBottomPad(fi), _date_mask->getFramebuffer(),
-                               _date_w, _date_h, _date_color, _date_alpha);
+        gfx->drawBitmap_bgfade(_date_x, oy, _date_mask->getFramebuffer(),
+                               _date_w, needH, _date_color, _date_alpha);
     }
 }

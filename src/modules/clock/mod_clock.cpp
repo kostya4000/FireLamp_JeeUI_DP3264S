@@ -178,7 +178,11 @@ void ClockModule::load_cfg(JsonVariantConst cfg){
     date.cb.callback = [&](LedFB_GFX *gfx){
       std::unique_lock<std::mutex> lock(mtx, std::defer_lock);
       if (!lock.try_lock()) return;
-      gfx->drawBitmap_bgfade(date.x, date.y + _date_pad, _textmask_date->getFramebuffer(), date.w, date.h, date.color, date.alpha_bg);
+      if (!_textmask_date) return;
+      int shift = (int)date.baseline_shift_y;
+      int oy = date.y + (shift < 0 ? shift : 0);
+      gfx->drawBitmap_bgfade(date.x, oy, _textmask_date->getFramebuffer(),
+                             date.w, _textmask_date->height(), date.color, date.alpha_bg);
     };
     LOGV(T_clock, printf, "date overlay: %u\n", (size_t)&date);
   }
@@ -340,7 +344,6 @@ static std::string _date_fmt_loc(const std::string& fmt, const std::tm& tm, bool
 
 void ClockModule::_print_date(std::tm *tm){
   std::lock_guard<std::mutex> lock(mtx);
-  _textmask_date->fillScreen(0);
   char result[64];
 
   const char* _lang = embui.getLang();
@@ -357,10 +360,27 @@ void ClockModule::_print_date(std::tm *tm){
     // кириллические шрифты в списке: 0, 1, 2, 20
     if (!(fidx == 0 || fidx == 1 || fidx == 2 || fidx == 20)) fidx = 0;
   }
-  _textmask_date->setFont(fonts[fidx]);
-  _date_pad = fontBottomPad(fidx) + 1;
-  _textmask_date->setCursor(date.baseline_shift_x, fontBaselineY(fidx, date.h, date.baseline_shift_y));
+  int shift = (int)date.baseline_shift_y;
+  int topInset = shift > 0 ? shift : 0;
+  int asc = fontAscent(fidx);
+  int fontH = fontHeight(fidx);
+  int glyphH = asc + fontBottomPad(fidx) + 1;
+  if (fontH < glyphH) fontH = glyphH;
+  int needH = topInset + fontH;
+  if (needH < (int)date.h) needH = (int)date.h;
 
+  if (!_textmask_date || _textmask_date->width() != date.w || _textmask_date->height() != needH){
+    _textmask_date = std::make_unique<Arduino_Canvas_Mono>(date.w, needH, nullptr);
+    if (_textmask_date->begin()){
+      _textmask_date->setTextWrap(false);
+      _textmask_date->setUTF8Print(true);
+    }
+  }
+  if (!_textmask_date) return;
+
+  _textmask_date->fillScreen(0);
+  _textmask_date->setFont(fonts[fidx]);
+  _textmask_date->setCursor(date.baseline_shift_x, topInset + asc);
   _textmask_date->print(result);
   //LOGD(T_Module, printf, "Date: %s, font:%u, clr:%u, bounds: %d %d %u %u\n", result, date.font_index, date.color, x, y, date.maxW, h);
 }

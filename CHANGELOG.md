@@ -1,5 +1,15 @@
 # Change Log
 
+## 4.2.57
+ - Date overlay positioning fixed (Clock / FlipClock / TetrisClock):
+   - date is anchored by glyph top: Y position 0 + Y offset 0 starts at row 0
+     with no artificial top padding;
+   - mask height grows downward to max(configured h, topInset + fontHeight)
+     so descenders/bottom are not clipped;
+   - positive Y offset moves text down and extends the mask bottom (negative
+     moves it up), matching the intuitive “смещение Y” control.
+ - Added fontHeight() helper (U8g2 max_char_height byte 10).
+
 ## 4.2.56
  - Free memory / flash headroom (Wi-Fi stability):
    - Doom fire clock heat buffer (8 KiB) now allocated lazily from heap only
