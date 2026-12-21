@@ -178,7 +178,7 @@ void ClockModule::load_cfg(JsonVariantConst cfg){
     date.cb.callback = [&](LedFB_GFX *gfx){
       std::unique_lock<std::mutex> lock(mtx, std::defer_lock);
       if (!lock.try_lock()) return;
-      gfx->drawBitmap_bgfade(date.x, date.y, _textmask_date->getFramebuffer(), date.w, date.h, date.color, date.alpha_bg);
+      gfx->drawBitmap_bgfade(date.x, date.y + _date_pad, _textmask_date->getFramebuffer(), date.w, date.h, date.color, date.alpha_bg);
     };
     LOGV(T_clock, printf, "date overlay: %u\n", (size_t)&date);
   }
@@ -276,7 +276,7 @@ void ClockModule::_print_clock(std::tm *tm){
   _textmask_clk->setFont(fonts[clk.font_index]);
 
   //_textmask_clk->getTextBounds(result, clk.x, clk.y, &x, &y, &w, &h);
-  _textmask_clk->setCursor(clk.baseline_shift_x, fontBaselineY(clk.font_index, clk.h, clk.baseline_shift_y));
+  _textmask_clk->setCursor(clk.baseline_shift_x, clk.h - clk.baseline_shift_y);
 
   _textmask_clk->print(result);
 
@@ -358,6 +358,7 @@ void ClockModule::_print_date(std::tm *tm){
     if (!(fidx == 0 || fidx == 1 || fidx == 2 || fidx == 20)) fidx = 0;
   }
   _textmask_date->setFont(fonts[fidx]);
+  _date_pad = fontBottomPad(fidx) + 1;
   _textmask_date->setCursor(date.baseline_shift_x, fontBaselineY(fidx, date.h, date.baseline_shift_y));
 
   _textmask_date->print(result);

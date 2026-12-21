@@ -131,6 +131,6 @@ void TetrisClockModule::_draw(LedFB_GFX *gfx){
         _date_mask->setCursor(_date_xoff, fontBaselineY(fi, _date_h, _date_yoff));
         _date_mask->print(buf);
 
-        gfx->drawBitmap_bgfade(_date_x, _date_y, _date_mask->getFramebuffer(), _date_w, _date_h, _date_color, _date_alpha);
+        gfx->drawBitmap_bgfade(_date_x, _date_y + fontBottomPad(fi), _date_mask->getFramebuffer(), _date_w, _date_h, _date_color, _date_alpha);
     }
 }

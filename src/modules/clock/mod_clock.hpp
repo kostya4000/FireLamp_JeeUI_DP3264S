@@ -71,6 +71,7 @@ struct Clock {
     bool date_mon_full{true};   // полное или сокращённое имя месяца
     bool _started{false};       // module enabled via start()/stop()
     bool _lamp_on{true};        // lamp power state
+    int16_t _date_pad{0};       // baseline bottom pad compensation for date overlay Y
     // last timestamp
     std::time_t last_date;
     // flag that indicates screen needs a refresh

@@ -106,5 +106,13 @@ inline int fontBaselineY(uint8_t font_index, int canvas_h, int shift_y = 0) {
   return y < 0 ? 0 : y;
 }
 
+// Pixels reserved below the baseline for this font. Text rendered with
+// fontBaselineY() sits this many pixels higher inside its bitmap; overlays
+// that must keep the historical on-screen position add this offset back to
+// the mask's top Y when drawing it.
+inline int fontBottomPad(uint8_t font_index) {
+  return font_index < fonts_bottom_pad.size() ? fonts_bottom_pad[font_index] : 0;
+}
+
 // array of available Adafruit fonts
 //static constexpr std::array<const GFXfont*, 8> fonts = {&FreeSerif9pt8b, &FreeSerifBold9pt8b, &Cooper6pt8b, &Cooper8pt8b, &CrystalNormal8pt8b, &CrystalNormal10pt8b, &Org_01, &TomThumb};

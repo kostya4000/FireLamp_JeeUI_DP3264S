@@ -1,5 +1,22 @@
 # Change Log
 
+## 4.2.55
+ - Date overlays no longer shift upward for fonts with descender padding:
+   Clock, FlipClock and Tetris date masks compensate for `fontBottomPad()`
+   when drawing (Clock date +1 px), restoring the historical on-screen Y
+   position while keeping descenders visible. Clock time keeps the original
+   baseline formula (`clk.h - shift`).
+ - Text scroller queue fairness:
+   - updating the currently displayed periodic message (duration >= 0) no
+     longer pushes it to the front / restarts it; the new copy is queued at
+     the back (and replaces any pending copy with the same id), so BME280
+     updates every 20 s no longer starve other queued messages;
+   - interval <= 0 is treated as “no pause” and picks the next message
+     strictly in queue order; static permanent icons (duration < 0) still
+     update immediately.
+ - Flash trims in calendar (snow icon branch folded into overcast, phase
+   label shortening) to keep S3 app image inside app0.
+
 ## 4.2.54
  - Lunar Clock: selected `text_font` is now applied (built-in 5x8 works in
    addition to pixel 3x5): date in compact built-in form (`Вт 16.12.26`),

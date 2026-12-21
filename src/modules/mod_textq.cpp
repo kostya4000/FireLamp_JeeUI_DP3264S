@@ -120,15 +120,18 @@ void TextQRenderer::stop(){
 }
 
 bool TextQRenderer::load_next_msg(){
+  const uint32_t now = millis();
   for (auto i = msg_pool.begin(); i != msg_pool.end(); ++i){
-    if (millis() - (*i)->last_displayed > (*i)->interval * 1000){
+    const int32_t interval = (*i)->interval;
+    // interval 0 (or negative) = no pause: display strictly in queue order,
+    // back-to-back.
+    if (interval <= 0 || (now - (*i)->last_displayed) >= (uint32_t)interval * 1000u){
       // found a message that need to be displayed
       current_msg = *i;
       // remove message from queue
       msg_pool.erase(i);
       load_next = false;
       LOGD(T_txtscroll, printf, "id:%u display msg: %s\n", _id, current_msg->msg.c_str());
-      load_next = false;
       return true;
     }
   }
@@ -167,12 +170,18 @@ void TextQRenderer::updateMSG(TextMessage&& msg, bool enqueue){
       return;
     }
   }
-  // The message may already be the active one (e.g. a static weather icon
-  // with duration < 0 never returns to the queue). Re-queue it for immediate
-  // reload so the new glyph is rendered on the next frame.
+  // The message may already be the active one. Permanent static overlays
+  // (weather icon, duration < 0) must update immediately. Periodic sensor
+  // messages (duration >= 0) must NOT jump the queue: enqueue/update the new
+  // copy at the back so other queued messages are displayed too.
   if (current_msg && current_msg->id == msg.id){
-    msg_pool.emplace_front(std::make_shared<TextMessage>(std::move(msg)));
-    load_next = true;
+    if (current_msg->duration < 0){
+      msg_pool.emplace_front(std::make_shared<TextMessage>(std::move(msg)));
+      load_next = true;
+      return;
+    }
+    if (enqueue)
+      enqueueMSG(std::move(msg));
     return;
   }
   // no messages found

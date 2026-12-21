@@ -33,7 +33,6 @@ static constexpr uint16_t COL_BLUE  = 0x04FF; // today outline / rain drops
 static constexpr uint16_t COL_YELLOW= 0xFFE0;
 static constexpr uint16_t COL_ORANGE= 0xFC60;
 static constexpr uint16_t COL_MOON_DARK = 0x1127;
-static constexpr uint16_t COL_MOON_BLUE = 0x6D1D;
 static constexpr uint16_t COL_MOON_LIGHT= 0xBEFF;
 static constexpr double CAL_PI = 3.14159265358979323846;
 
@@ -256,10 +255,6 @@ static bool hasNonAscii(const char* s){
 
 // Built-in fonts offered by the module: 0 = 5x8 Cyrillic, 5 = 3x7 Tiny Simon
 // (Latin only). Anything else falls back to the native pixel font.
-static bool builtinCanRender(uint8_t fi, const char* s){
-    (void)s;
-    return fi == 0;
-}
 
 static void ensureTextMask(std::unique_ptr<Arduino_Canvas_Mono>& mask){
     if (mask) return;
@@ -475,11 +470,6 @@ static void drawWeatherIcon(LedFB_GFX* g, int id, bool night){
         gfxh::vline(g, 6, 45, 3, COL_BLUE);
         gfxh::vline(g, 11, 46, 3, COL_BLUE);
         gfxh::vline(g, 16, 45, 3, COL_BLUE);
-    } else if (id >= 600 && id < 700){      // snow
-        drawBigCloud(g, 2, 35, COL_WHITE);
-        gfxh::px(g, 6, 46, COL_WHITE);  gfxh::px(g, 6, 48, COL_WHITE);
-        gfxh::px(g, 11, 47, COL_WHITE);
-        gfxh::px(g, 16, 46, COL_WHITE); gfxh::px(g, 16, 48, COL_WHITE);
     } else if (id == 801 || id == 802){     // partly cloudy
         drawBigSun(g, 18, 38, COL_YELLOW);
         drawBigCloud(g, 2, 38, COL_WHITE);
@@ -564,9 +554,7 @@ static AstroData computeAstro(time_t now, const struct tm& t, float lat, float l
     a.sunrise = (int)lroundf(sr) % 1440;
     a.sunset = (int)lroundf(ss) % 1440;
     a.dayLen = (int)lroundf(8.0 * ha);
-    if (a.dayLen > 1440) a.dayLen = 1440;
     a.hasSun = true;
-    a.polarDay = a.dayLen >= 1439;
     return a;
 }
 
@@ -597,17 +585,10 @@ static void drawTallTime(LedFB_GFX* g, int x, int y, int hh, int mm, uint16_t c)
     drawTallDigit(g, (uint8_t)(mm % 10), x + 18, y, c);
 }
 
-static __attribute__((noinline)) uint8_t lunarBuiltinFont(uint8_t fi, const char* s){
-    if (fi == FONT_PIXEL) return fi;
-    if (fi == 5 && hasNonAscii(s)) return 0; // Tiny Simon has no Cyrillic
-    return fi;
-}
-
 static __attribute__((noinline)) bool drawBuiltinCentered(LedFB_GFX* g, Arduino_Canvas_Mono* mask, uint8_t fi,
                                 const char* s, int x0, int w, int y, uint16_t c,
                                 int clip0 = 0, int clip1 = 127){
     if (!mask || fi == FONT_PIXEL) return false;
-    if (!builtinCanRender(fi, s)) return false;
     int ix, iw;
     if (!renderBuiltinText(mask, fi, s, ix, iw)) return false;
     int x = x0 + (w - iw) / 2;
@@ -669,8 +650,8 @@ static void drawLunarScreen(LedFB_GFX* g, const struct tm& t, time_t now_t,
 
     // ---- phase name + illumination ----
     static const char* const kPhase[8] = {
-        "Новолуние", "Молодая", "1 четверть", "Растущая",
-        "Полнолуние", "Убывающая", "3 четверть", "Старая"
+        "Новолуние", "Молодая", "1 четв.", "Растущая",
+        "Полнолуние", "Убывающая", "3 четв.", "Старая"
     };
     int pidx = ((int)floorf(a.phase * 8.0 + 0.5)) & 7;
     const char* pn = kPhase[pidx];
@@ -1055,7 +1036,7 @@ void CalendarModule::_draw(LedFB_GFX* gfx){
     snprintf(title, sizeof(title), "%s %d",
              ru ? kMonRu[t.tm_mon] : kMonEn[t.tm_mon], year);
     int ttw = 0, ttx = 0;
-    if (_text_font != FONT_PIXEL && _txt_mask && builtinCanRender(_text_font, title)){
+    if (_text_font != FONT_PIXEL && _txt_mask){
         int ix, iw;
         if (renderBuiltinText(_txt_mask.get(), _text_font, title, ix, iw)){
             ttw = iw;
@@ -1128,7 +1109,7 @@ void CalendarModule::_draw(LedFB_GFX* gfx){
     if (hol.length()){
         const char* txt = hol.c_str();
         bool drew = false;
-        if (_text_font != FONT_PIXEL && _txt_mask && builtinCanRender(_text_font, txt) &&
+        if (_text_font != FONT_PIXEL && _txt_mask &&
             utf8Len(txt) * 8 + 16 <= TXT_MASK_W){
             int ix, iw;
             if (renderBuiltinText(_txt_mask.get(), _text_font, txt, ix, iw)){
