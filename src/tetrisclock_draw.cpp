@@ -10,6 +10,9 @@ static const uint16_t TCOLS[8] = {
     rgb565(255,0,0), rgb565(0,255,0), rgb565(48,73,255), rgb565(255,255,255),
     rgb565(255,255,0), rgb565(0,255,255), rgb565(255,0,255), rgb565(255,96,0)
 };
+// Tetromino colors for the blinking colon: magenta, cyan, yellow, orange,
+// green, red, blue (no white).
+static const uint8_t TDOT_COLORS[7] = {6, 5, 4, 7, 1, 0, 2};
 
 // Сгенерировано из https://github.com/kostya4000/tetris_time (numbers.h)
 struct TetrPiece { uint8_t type; uint8_t color; int8_t x; int8_t y; int8_t rot; };
@@ -151,8 +154,10 @@ static void draw_impl(Plot& plot, int W, int H, const State& st, const struct tm
     }
 
     if (t.tm_sec & 1){
-        tblock(plot, cs, gx, gy, 15, 8,  2, 2, TCOLS[3], W, H);
-        tblock(plot, cs, gx, gy, 15, 12, 2, 2, TCOLS[3], W, H);
+        // Visible on odd seconds: pick a new color pair for every blink.
+        uint8_t phase = (uint8_t)((t.tm_sec / 2) % 7);
+        tblock(plot, cs, gx, gy, 15, 8,  2, 2, TCOLS[TDOT_COLORS[phase]], W, H);
+        tblock(plot, cs, gx, gy, 15, 12, 2, 2, TCOLS[TDOT_COLORS[(phase + 3) % 7]], W, H);
     }
 }
 

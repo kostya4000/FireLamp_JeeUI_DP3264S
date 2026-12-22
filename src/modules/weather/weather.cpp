@@ -221,11 +221,28 @@ void ModWeatherSource::_getOpenWeather(){
   TextMessage m2(std::move(pogoda), _repeat_cnt, _repeat_interval, 0, _msg_id);
   static_cast<ModTextDisplay*>(scroller)->updateMSG(std::move(m2), _scroller_id);
 
-  // Forecast icon for the next 12 hours (16x16 Unifont weather/moon glyph)
+  // Forecast icon (16x16 Unifont weather/moon glyph): nearest forecast slot
+  // to now + 12h, or to local tomorrow noon when _icon_mode == 1.
   if (_show_icon){
     time_t now_t = time(nullptr);
     bool time_ok = now_t >= 1700000000;
-    time_t target = time_ok ? now_t + 12 * 3600 : 0;
+    time_t target = 0;
+    if (time_ok){
+      if (_icon_mode == 1){
+        struct tm tmr;
+        localtime_r(&now_t, &tmr);
+        tmr.tm_mday += 1;
+        tmr.tm_hour = 12;
+        tmr.tm_min = 0;
+        tmr.tm_sec = 0;
+        tmr.tm_isdst = -1;
+        target = mktime(&tmr);
+        if (target <= now_t)
+          target = now_t + 24 * 3600;
+      } else {
+        target = now_t + 12 * 3600;
+      }
+    }
     int chosen_id = doc["weather"][0]["id"] | 800;
     bool chosen_night = false;
     time_t chosen_time = time_ok ? target : now_t;
@@ -312,6 +329,10 @@ void ModWeatherSource::load_cfg(JsonVariantConst cfg){
   // formatting
   _show_sunrise = cfg[T_sunrise];
   _show_icon = cfg["show_icon"] | _show_icon;
+  int im = cfg["icon_mode"] | _icon_mode;
+  if (im < 0) im = 0;
+  if (im > 1) im = 1;
+  _icon_mode = (uint8_t)im;
   int ics = cfg["icon_stream"] | _icon_stream;
   if (ics < 0) ics = 0;
   if (ics > 255) ics = 255;
@@ -339,6 +360,7 @@ void ModWeatherSource::generate_cfg(JsonVariant cfg) const {
   // formatting
   cfg[T_sunrise] = _show_sunrise;
   cfg["show_icon"] = _show_icon;
+  cfg["icon_mode"] = _icon_mode;
   cfg["icon_stream"] = _icon_stream;
 }
 

@@ -1,5 +1,22 @@
 # Change Log
 
+## 4.2.61
+ - Tetris clocks: blinking colon dots are now multicolored like Tetris pieces:
+   - PixelClock Tetris style (clockStyle 8): both colon blocks use the seven
+     `COL_TET_I..COL_TET_L` tetromino colors, upper/lower dots differ and the
+     pair cycles every 500 ms;
+   - TetrisClock overlay module and standalone `tetris` effect
+     (`tetrisclock_draw.cpp`): blinking colon uses magenta/cyan/yellow/orange/
+     green/red/blue tetromino palette, new pair on every blink.
+ - Module profiles: increased `MAX_NUM_OF_PROFILES` 10 -> 21 (profiles 0..20);
+   WebUI clone limit and profile number input accept 0..20; profile selector
+   lists all 21 slots even for existing configs with only 10 stored, empty
+   slots are named `profileN` and can be filled/cloned.
+ - Weather service module: new `icon_mode` switch in WebUI («Что показывать
+   иконкой»): 0 = icon for next 12 hours (previous behavior), 1 = tomorrow's
+   daytime forecast icon (forecast slot nearest local tomorrow 12:00);
+   both modes send the 16x16 weather/moon glyph to the configured icon stream.
+
 ## 4.2.60
  - Lunar Clock moon now matches the reference palette and shading:
    - four-tone color ramp sampled from the reference artwork: white-blue

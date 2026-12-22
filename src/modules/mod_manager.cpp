@@ -196,9 +196,11 @@ void GenericModuleProfiles::switchPreset(int32_t idx, bool keepcurrent, bool act
 
   // restore last used profile if specified one is wrong or < 0
   if (idx < 0 || idx >= MAX_NUM_OF_PROFILES)
-    _profilenum = doc[T_last_profile];
+    _profilenum = doc[T_last_profile] | 0;
   else
     _profilenum = idx;
+  if (_profilenum < 0 || _profilenum >= MAX_NUM_OF_PROFILES)
+    _profilenum = 0;
 
 
   LOGD(T_Module, printf, "%s switch profile:%d\n", label, _profilenum);
@@ -211,8 +213,13 @@ void GenericModuleProfiles::switchPreset(int32_t idx, bool keepcurrent, bool act
     _profilename = T_profile;
     _profilename += idx;
   }
-  // load module's config
-  load_cfg(profiles[_profilenum][T_cfg]);
+  // load module's config (empty/new slot -> default/unchanged values)
+  if (_profilenum < profiles.size())
+    load_cfg(profiles[_profilenum][T_cfg]);
+  else {
+    JsonObject empty;
+    load_cfg(empty);
+  }
   if (activate)
     start();
 }
@@ -270,30 +277,34 @@ size_t GenericModuleProfiles::mkProfilesIndex(JsonArray arr){
 
   JsonArray profiles = doc[T_profiles];
 
-  size_t idx{0};
-  String p; 
-  for(JsonVariant v : profiles) {
+  String p;
+  for (size_t idx = 0; idx < MAX_NUM_OF_PROFILES; ++idx) {
     JsonObject d = arr.add<JsonObject>();
 
-    // check if profile config and label exists indeed
-    if (v[P_label].is<JsonVariant>()){
-      p = idx;
-      p += " - ";
-      p += v[P_label].as<const char*>();
-    } else {
-      // generate "profile1" string
+    bool named = false;
+    if (idx < profiles.size()){
+      JsonVariant v = profiles[idx];
+      // check if profile config and label exists indeed
+      if (v[P_label].is<JsonVariant>()){
+        p = idx;
+        p += " - ";
+        p += v[P_label].as<const char*>();
+        named = true;
+      }
+    }
+    if (!named){
+      // generate "profileN" string for an empty/new slot
       p = T_profile;
       p += idx;
     }
 
     d[P_label] = p;
     d[P_value] = idx;
-    ++idx;
   }
 
-  LOGD(T_Module, printf, "make index of %u profiles\n", idx);
+  LOGD(T_Module, printf, "make index of %u profiles\n", MAX_NUM_OF_PROFILES);
 
-  return idx;
+  return MAX_NUM_OF_PROFILES;
 }
 
 

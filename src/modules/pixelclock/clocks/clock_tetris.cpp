@@ -154,6 +154,15 @@ static const uint8_t TET_PIECE_ROT[7][2] = {
 // ========== Helpers ==========
 static int tetBlockSize() { return settings.tetrisBlockStyle == 1 ? TET_PITCH : 2; }
 
+// Colon dots use the tetromino colors, cycling through the 7 piece slots.
+// The two dots stay different colors and change every 500 ms, so each blink
+// shows a fresh pair like pieces from the game.
+static uint16_t tetColonColor(uint8_t which) {
+  uint8_t phase = (uint8_t)((millis() / 500u) % 7u);
+  uint8_t piece = (uint8_t)((phase + which * 3u) % 7u);
+  return SPRITE_COLOR((ColorSlot)(COL_TET_I + piece));
+}
+
 // Small corner clock mode: the clock shrinks to a top corner and the block game
 // takes the whole panel (a much taller well). It also implies the block game is on.
 static bool tetSmall() { return settings.tetrisSmallClock; }
@@ -770,11 +779,11 @@ void displayClockWithTetris() {
   int bs = tetBlockSize();
   for (int i = 0; i < 5; i++) {
     if (i == 2) {
-      // Block colon
+      // Block colon: blinking, tetromino-colored dots
       if (shouldShowColon()) {
         int cx = (DIGIT_X[1] + 4 * TET_PITCH + DIGIT_X[3]) / 2;
-        pc_display.fillRect(cx, tetTimeY() + 2 * TET_PITCH, bs, bs, digitColor());
-        pc_display.fillRect(cx, tetTimeY() + 4 * TET_PITCH, bs, bs, digitColor());
+        pc_display.fillRect(cx, tetTimeY() + 2 * TET_PITCH, bs, bs, tetColonColor(0));
+        pc_display.fillRect(cx, tetTimeY() + 4 * TET_PITCH, bs, bs, tetColonColor(1));
       }
       continue;
     }
