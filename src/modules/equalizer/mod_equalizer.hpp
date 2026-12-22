@@ -68,6 +68,23 @@ class EqualizerModule : public GenericModule {
     uint32_t _last_frame_ms{0};
     uint8_t _last_style{255};
 
+    // Snapshot copied under _mtx at the start of a frame, then rendered
+    // without holding the lock so the microphone task never misses a draw
+    // callback and the renderer never stalls audio processing.
+    struct RenderData {
+        float level[MAX_BANDS]{};
+        float peak[MAX_BANDS]{};
+        uint8_t raw[MAX_BANDS]{};
+        uint8_t wave[WAVE_POINTS]{};
+        uint32_t raw_serial{0};
+        uint32_t wave_serial{0};
+        bool wave_valid{false};
+        bool reset{true};
+        float dt{0};
+        uint8_t style{0};
+    };
+    RenderData _rd;
+
     // overlay
     overlay_cb_t _cb{};
     bool _attached{false};
@@ -97,12 +114,12 @@ class EqualizerModule : public GenericModule {
     void _deinit_adc();
     void _process(const float* samples, size_t n);
     void _draw(LedFB_GFX* gfx);
-    void _draw_classic(LedFB_GFX* gfx);
-    void _draw_neon(LedFB_GFX* gfx, bool reset);
-    void _draw_waterfall(LedFB_GFX* gfx, bool reset);
-    void _draw_stage(LedFB_GFX* gfx);
-    void _draw_starfield(LedFB_GFX* gfx, uint32_t serial, float dt, bool reset);
-    void _draw_scope(LedFB_GFX* gfx, uint32_t serial, float dt, bool reset);
+    void _draw_classic(LedFB_GFX* gfx, const RenderData& rd);
+    void _draw_neon(LedFB_GFX* gfx, const RenderData& rd);
+    void _draw_waterfall(LedFB_GFX* gfx, const RenderData& rd);
+    void _draw_stage(LedFB_GFX* gfx, const RenderData& rd);
+    void _draw_starfield(LedFB_GFX* gfx, const RenderData& rd);
+    void _draw_scope(LedFB_GFX* gfx, const RenderData& rd);
     static void _task_entry(void* arg);
 
 protected:

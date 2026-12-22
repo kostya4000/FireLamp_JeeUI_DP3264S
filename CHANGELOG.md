@@ -1,5 +1,19 @@
 # Change Log
 
+## 4.2.62
+ - Equalizer: fixed periodic blinking / disappearing frames (reported with
+   MAX4466 on ADC input):
+   - `_draw()` used `try_lock()` and returned early when the microphone task
+     held `_mtx`; the overlay frame was skipped, so the underlying effect was
+     shown instead of the equalizer for that frame. At 50 FPS this caused
+     repeated one-frame blackouts ("turns off and appears").
+   - `_draw()` now copies band levels, peaks, raw bars and waveform into a
+     `RenderData` snapshot under a very short lock and renders from the
+     snapshot without holding `_mtx`;
+   - `_process()` uses a blocking lock instead of `try_lock()`, so computed
+     FFT frames are not discarded when a frame render happens.
+   - minor code cleanup in all visualizer styles to use the snapshot.
+
 ## 4.2.61
  - Tetris clocks: blinking colon dots are now multicolored like Tetris pieces:
    - PixelClock Tetris style (clockStyle 8): both colon blocks use the seven

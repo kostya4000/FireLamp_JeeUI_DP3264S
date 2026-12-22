@@ -289,8 +289,7 @@ void EqualizerModule::_process(const float* samples, size_t n) {
     const float fmax = 7500.0f;
     const float ratio = fmax / fmin;
 
-    std::unique_lock<std::mutex> lock(_mtx, std::defer_lock);
-    if (!lock.try_lock()) return;
+    std::lock_guard<std::mutex> lock(_mtx);
     const float gain = _gain / 8.0f;
     const float release = 0.55f + 0.04f * _decay;
 
@@ -476,7 +475,7 @@ void EqualizerModule::stop() {
     LOGI(T_equalizer, println, "equalizer overlay detached");
 }
 // ----------------- Classic 32-band EQ (upstream style 0) -----------------
-void EqualizerModule::_draw_classic(LedFB_GFX* gfx) {
+void EqualizerModule::_draw_classic(LedFB_GFX* gfx, const RenderData& rd) {
     const int x0 = _x, y0 = _y, w = _w, h = _h;
     gfxh::fillRect(gfx, x0, y0, w, h, 0);
 
@@ -493,7 +492,7 @@ void EqualizerModule::_draw_classic(LedFB_GFX* gfx) {
         if (x >= x0 + w) break;
         const int draw_w = std::min(bw, x0 + w - x);
 
-        int bh = (int)(_level[i] * h);
+        int bh = (int)(rd.level[i] * h);
         if (bh > h) bh = h;
         if (bh > 0) {
             int hLow = std::min(bh, lowZone);
@@ -509,15 +508,15 @@ void EqualizerModule::_draw_classic(LedFB_GFX* gfx) {
             }
         }
         if (_peak) {
-            int py = y0 + h - 1 - (int)(_peak_level[i] * h);
-            if (_peak_level[i] > 0.01f && py >= y0 && py < y0 + h)
+            int py = y0 + h - 1 - (int)(rd.peak[i] * h);
+            if (rd.peak[i] > 0.01f && py >= y0 && py < y0 + h)
                 gfxh::fillRect(gfx, x, py, draw_w, 1, _color_peak);
         }
     }
 }
 
 // ----------------- Neon Mirror (upstream style 1) -----------------
-void EqualizerModule::_draw_neon(LedFB_GFX* gfx, bool /*reset*/) {
+void EqualizerModule::_draw_neon(LedFB_GFX* gfx, const RenderData& rd) {
     const int W = gfx->width(), H = gfx->height();
     const int horizon = H / 2;
     const float sy = H / 64.0f;
@@ -525,8 +524,8 @@ void EqualizerModule::_draw_neon(LedFB_GFX* gfx, bool /*reset*/) {
     const int bw = std::max(1, step - 1);
 
     for (int i = 0; i < MAX_BANDS; ++i) {
-        int h = (int)(_level[i] * 24.0f * sy);
-        int peak = (int)(_peak_level[i] * 24.0f * sy);
+        int h = (int)(rd.level[i] * 24.0f * sy);
+        int peak = (int)(rd.peak[i] * 24.0f * sy);
         int x = i * step;
         if (x >= W) break;
 
@@ -550,7 +549,8 @@ void EqualizerModule::_draw_neon(LedFB_GFX* gfx, bool /*reset*/) {
 }
 
 // ----------------- Phosphor Waterfall (upstream style 2) -----------------
-void EqualizerModule::_draw_waterfall(LedFB_GFX* gfx, bool reset) {
+void EqualizerModule::_draw_waterfall(LedFB_GFX* gfx, const RenderData& rd) {
+    const bool reset = rd.reset;
     static const int WATERFALL_ROWS = 26;
     static uint8_t waterfall[WATERFALL_ROWS][MAX_BANDS];
     static int waterfallHead = 0;
@@ -574,7 +574,7 @@ void EqualizerModule::_draw_waterfall(LedFB_GFX* gfx, bool reset) {
         for (unsigned long s = 0; s < steps; ++s) {
             waterfallHead = (waterfallHead + WATERFALL_ROWS - 1) % WATERFALL_ROWS;
             for (int i = 0; i < MAX_BANDS; ++i)
-                waterfall[waterfallHead][i] = (uint8_t)(_level[i] * 255.0f);
+                waterfall[waterfallHead][i] = (uint8_t)(rd.level[i] * 255.0f);
         }
     }
 
@@ -600,19 +600,19 @@ void EqualizerModule::_draw_waterfall(LedFB_GFX* gfx, bool reset) {
 }
 
 // ----------------- Purple LED Stage (upstream style 3) -----------------
-void EqualizerModule::_draw_stage(LedFB_GFX* gfx) {
+void EqualizerModule::_draw_stage(LedFB_GFX* gfx, const RenderData& rd) {
     const int W = gfx->width(), H = gfx->height();
     const int cw = W / 32;
     const int ch = H / 16;
     const uint32_t now = millis();
 
     float bass = 0.0f, treble = 0.0f;
-    for (int i = 0; i < 6; ++i) bass += _level[i] / 6.0f;
-    for (int i = 24; i < MAX_BANDS; ++i) treble += _level[i] / 8.0f;
+    for (int i = 0; i < 6; ++i) bass += rd.level[i] / 6.0f;
+    for (int i = 24; i < MAX_BANDS; ++i) treble += rd.level[i] / 8.0f;
 
     const float phase = (now % 60000UL) * (6.2831853f / 3000.0f);
     for (int i = 0; i < 32; ++i) {
-        float level = _level[i];
+        float level = rd.level[i];
         float side = (i - 15.5f) / 15.5f;
         float curve = side * side * 3.5f;
         float wave = sinf(i * 0.28f - phase);
@@ -646,7 +646,10 @@ void EqualizerModule::_draw_stage(LedFB_GFX* gfx) {
 }
 
 // ----------------- Starfield Overdrive (upstream style 5) -----------------
-void EqualizerModule::_draw_starfield(LedFB_GFX* gfx, uint32_t serial, float dt, bool reset) {
+void EqualizerModule::_draw_starfield(LedFB_GFX* gfx, const RenderData& rd) {
+    const uint32_t serial = rd.raw_serial;
+    const float dt = rd.dt;
+    const bool reset = rd.reset;
     struct MusicStar { float x, y, z; };
     static MusicStar stars[96];
     static float drive = 0, boost = 0, cooldown = 0, phase = 0;
@@ -662,17 +665,17 @@ void EqualizerModule::_draw_starfield(LedFB_GFX* gfx, uint32_t serial, float dt,
     };
 
     float bass = 0, mids = 0;
-    for (int i = 0; i < 8; ++i) bass += _level[i] / 8.0f;
-    for (int i = 8; i < 24; ++i) mids += _level[i] / 16.0f;
+    for (int i = 0; i < 8; ++i) bass += rd.level[i] / 8.0f;
+    for (int i = 8; i < 24; ++i) mids += rd.level[i] / 16.0f;
 
     if (reset) {
         for (auto& s : stars) { spawn(s); s.z = random(100, 1001) / 1000.0f; }
-        for (int i = 0; i < 8; ++i) previousBass[i] = _raw[i] / 255.0f;
+        for (int i = 0; i < 8; ++i) previousBass[i] = rd.raw[i] / 255.0f;
         seenPacket = serial;
         fluxAverage = packetAge = 0;
         drive = bass;
         boost = cooldown = phase = 0;
-        for (int i = 0; i < MAX_BANDS; ++i) trailBaseline[i] = _level[i];
+        for (int i = 0; i < MAX_BANDS; ++i) trailBaseline[i] = rd.level[i];
     }
 
     cooldown = fmaxf(0.0f, cooldown - dt);
@@ -681,7 +684,7 @@ void EqualizerModule::_draw_starfield(LedFB_GFX* gfx, uint32_t serial, float dt,
     if (serial != seenPacket && packetAge >= 0.036f) {
         float flux = 0, rawBass = 0, oldBass = 0;
         for (int i = 0; i < 8; ++i) {
-            float value = _raw[i] / 255.0f;
+            float value = rd.raw[i] / 255.0f;
             flux += fmaxf(0.0f, value - previousBass[i]) / 8.0f;
             rawBass += value / 8.0f;
             oldBass += previousBass[i] / 8.0f;
@@ -708,8 +711,8 @@ void EqualizerModule::_draw_starfield(LedFB_GFX* gfx, uint32_t serial, float dt,
     float accents[MAX_BANDS];
     const float trailSmooth = 1.0f - expf(-dt * 3.0f);
     for (int i = 0; i < MAX_BANDS; ++i) {
-        trailBaseline[i] += (_level[i] - trailBaseline[i]) * trailSmooth;
-        accents[i] = fminf(1.0f, fmaxf(0.0f, _level[i] - trailBaseline[i]) * 3.0f);
+        trailBaseline[i] += (rd.level[i] - trailBaseline[i]) * trailSmooth;
+        accents[i] = fminf(1.0f, fmaxf(0.0f, rd.level[i] - trailBaseline[i]) * 3.0f);
     }
 
     for (int i = 0; i < 96; ++i) {
@@ -719,7 +722,7 @@ void EqualizerModule::_draw_starfield(LedFB_GFX* gfx, uint32_t serial, float dt,
         float px = cx + s.x / s.z * 44.0f;
         float py = cy + s.y / s.z * 26.0f;
         if (px < 0 || px >= W || py < 0 || py >= H) { spawn(s); continue; }
-        float level = _level[i % MAX_BANDS];
+        float level = rd.level[i % MAX_BANDS];
         float depth = 1.0f - s.z;
         float accent = accents[i % MAX_BANDS];
         float light = fminf(1.0f, 0.16f + depth * 0.36f + level * 0.28f + accent * 0.10f + boost * 0.15f);
@@ -752,7 +755,10 @@ void EqualizerModule::_draw_starfield(LedFB_GFX* gfx, uint32_t serial, float dt,
 }
 
 // ----------------- Oscilloscope (upstream style 6) -----------------
-void EqualizerModule::_draw_scope(LedFB_GFX* gfx, uint32_t serial, float dt, bool reset) {
+void EqualizerModule::_draw_scope(LedFB_GFX* gfx, const RenderData& rd) {
+    const uint32_t serial = rd.wave_serial;
+    const float dt = rd.dt;
+    const bool reset = rd.reset;
     static const int TRAIL_MAX = 4;
     static uint8_t trail[TRAIL_MAX][WAVE_POINTS];
     static uint8_t previousWave[WAVE_POINTS];
@@ -779,7 +785,7 @@ void EqualizerModule::_draw_scope(LedFB_GFX* gfx, uint32_t serial, float dt, boo
     }
     trailAge += dt;
 
-    if (!_wave_valid) {
+    if (!rd.wave_valid) {
         gfx->setTextSize(1);
         gfx->setTextColor(0xFFFF);
         gfx->setCursor(18, centre - 5);
@@ -871,46 +877,55 @@ void EqualizerModule::_draw_scope(LedFB_GFX* gfx, uint32_t serial, float dt, boo
 void EqualizerModule::_draw(LedFB_GFX* gfx) {
     if (!gfx) return;
 
-    std::unique_lock<std::mutex> lock(_mtx, std::defer_lock);
-    if (!lock.try_lock()) return;
-    uint32_t now = millis();
-    uint32_t dt_ms = now - _last_frame_ms;
-    float dt = dt_ms / 1000.0f;
-    if (dt > 0.1f) dt = 0.1f;
-    if (dt < 0.0f) dt = 0.0f;
-    _last_frame_ms = now;
+    const uint32_t now = millis();
+    {
+        std::lock_guard<std::mutex> lock(_mtx);
+        memcpy(_rd.level, _level, sizeof(_level));
+        memcpy(_rd.peak, _peak_level, sizeof(_peak_level));
+        memcpy(_rd.raw, _raw, sizeof(_raw));
+        memcpy(_rd.wave, _wave, sizeof(_wave));
+        _rd.raw_serial = _raw_serial;
+        _rd.wave_serial = _wave_serial;
+        _rd.wave_valid = _wave_valid;
+        _rd.style = _style;
 
-    bool reset = _viz_reset || (_style != _last_style) || (dt_ms > 250);
+        uint32_t dt_ms = now - _last_frame_ms;
+        float dt = dt_ms / 1000.0f;
+        if (dt > 0.1f) dt = 0.1f;
+        if (dt < 0.0f) dt = 0.0f;
+        _rd.dt = dt;
+        _rd.reset = _viz_reset || (_style != _last_style) || (dt_ms > 250);
+        _last_frame_ms = now;
+        _viz_reset = false;
+        _last_style = _style;
+    }
 
-    switch (_style) {
+    switch (_rd.style) {
         case 0:
-            _draw_classic(gfx);
+            _draw_classic(gfx, _rd);
             break;
         case 1:
             gfx->fillScreen(0);
-            _draw_neon(gfx, reset);
+            _draw_neon(gfx, _rd);
             break;
         case 2:
             gfx->fillScreen(0);
-            _draw_waterfall(gfx, reset);
+            _draw_waterfall(gfx, _rd);
             break;
         case 3:
             gfx->fillScreen(0);
-            _draw_stage(gfx);
+            _draw_stage(gfx, _rd);
             break;
         case 5:
             gfx->fillScreen(0);
-            _draw_starfield(gfx, _raw_serial, dt, reset);
+            _draw_starfield(gfx, _rd);
             break;
         case 6:
             gfx->fillScreen(0);
-            _draw_scope(gfx, _wave_serial, dt, reset);
+            _draw_scope(gfx, _rd);
             break;
         default:
-            _draw_classic(gfx);
+            _draw_classic(gfx, _rd);
             break;
     }
-
-    _viz_reset = false;
-    _last_style = _style;
 }
