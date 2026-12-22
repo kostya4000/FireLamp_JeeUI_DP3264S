@@ -1,5 +1,15 @@
 # Change Log
 
+## 4.2.63
+ - Weather service icon: fixed wrong weather glyph mapping that drew a
+   thunderstorm for winter snow:
+   - snow (OpenWeatherMap 600..699) now uses glyph `0x36` (cloud with
+     snowflakes) instead of `0x39` (single lightning/hail-like glyph);
+   - overcast clouds (803/804) now use glyph `0x35` (cloud without
+     precipitation) instead of `0x36`, which is the snow glyph;
+   - verified the `u8g2_font_unifont_t_weather` glyph table: `0x37` drizzle,
+     `0x38` rain, `0x3A` thunderstorm, `0x3B` wind/fog, `0x3C` tornado.
+
 ## 4.2.62
  - Equalizer: fixed periodic blinking / disappearing frames (reported with
    MAX4466 on ADC input):

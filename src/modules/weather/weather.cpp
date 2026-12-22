@@ -65,10 +65,15 @@ static uint8_t moonPhaseGlyph(time_t t){
 }
 
 static uint8_t weatherGlyphForOwm(int id, bool night, time_t t){
+  // Glyph numbers verified against u8g2_font_unifont_t_weather:
+  // 0x34/0x35 cloud (partly/overcast), 0x36 cloud+snowflakes, 0x37 drizzle,
+  // 0x38 rain, 0x3A thunderstorm, 0x3B wind/fog, 0x3C tornado.
+  // 0x39 is NOT snow: it is the single lightning/hail glyph, which made
+  // winter snow show a storm icon.
   if (id >= 200 && id < 300) return 0x3A;      // thunderstorm
   if (id >= 300 && id < 400) return 0x37;      // drizzle
   if (id >= 500 && id < 600) return 0x38;      // rain
-  if (id >= 600 && id < 700) return 0x39;      // snow
+  if (id >= 600 && id < 700) return 0x36;      // snow (cloud + snowflakes)
   if (id >= 700 && id < 800) {
     if (id == 781) return 0x3C;                // tornado
     return 0x3B;                               // fog / haze / wind
@@ -81,7 +86,7 @@ static uint8_t weatherGlyphForOwm(int id, bool night, time_t t){
     if (night) return moonPhaseGlyph(t);
     return 0x34;                               // sun behind cloud
   }
-  return 0x36;                                 // overcast cloud
+  return 0x35;                                 // overcast cloud (no snow/rain)
 }
 
 
