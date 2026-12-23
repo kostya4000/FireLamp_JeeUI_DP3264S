@@ -2,6 +2,7 @@
 
 #include <math.h>
 #include <stdint.h>
+#include <time.h>
 #include "gfx_helpers.hpp"
 
 // Shared split-flap digit rendering used by FlipClockModule and CalendarModule.
@@ -111,5 +112,36 @@ inline void drawFlippingDigit(LedFB_GFX* g, uint8_t od, uint8_t nd,
         drawFlapFall(g, od, x, y, sc, c, topH, bottomH, split, f);
     }
 }
+
+// Layout of the flip cards for the given panel size. `scale` == 0 selects
+// the largest automatic size that fits (also for 64x32); 1..8 requests a
+// digit pixel scale, clamped down until the clock fits the screen.
+struct ClockLayout {
+    int n;
+    int cw, ch, sc;
+    int y, split;
+    int cardX[6];
+    int digitX[6];
+    int digitY;
+    int colonX[2];
+    int dot;
+};
+
+// Per-instance flip animation state (persists between frames).
+struct ClockState {
+    uint8_t cur[6]{};
+    uint8_t from[6]{};
+    bool anim{false};
+    bool reset{true};
+    uint32_t anim_start{0};
+};
+
+ClockLayout makeClockLayout(int W, int H, bool seconds, bool date_on, uint8_t scale);
+float updateClockState(ClockState& st, const struct tm& t, bool seconds,
+                       bool use24h, uint32_t now_ms);
+void drawClock(LedFB_GFX* g, const ClockLayout& L, const ClockState& st,
+               float phase, bool blink_colon, uint32_t now_ms,
+               uint16_t color_txt, uint16_t color_card, uint16_t color_bg,
+               int16_t off_x = 0, int16_t off_y = 0);
 
 } // namespace flipdraw

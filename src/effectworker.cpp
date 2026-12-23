@@ -546,6 +546,10 @@ void EffectWorker::_spawn(effect_t eid, bool rnd_ctrls){
     worker = std::make_unique<EffectTetrisClock>(canvas);
     break;
 
+    case effect_t::flipclock :
+    worker = std::make_unique<EffectFlipClock>(canvas);
+    break;
+
 
 /*
   case EFF_ENUM::EFF_SPIRO :
@@ -1025,7 +1029,11 @@ void EffectWorker::start(){
 
 void EffectWorker::stop(){
   _status = false;                  // task will self destruct on next iteration
-  display.canvasProtect(false);     // force clear persistent flag for frambuffer (if any) 
+  display.canvasProtect(false);     // force clear persistent flag for frambuffer (if any)
+  // Clear the panel synchronously as well: if the runner task is between
+  // frames or already gone, powering the lamp off must blank the screen
+  // immediately instead of leaving the last frame frozen.
+  display.clear();
 }
 
 void EffectWorker::applyControls(){

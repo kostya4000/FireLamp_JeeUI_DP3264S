@@ -5179,6 +5179,60 @@ bool EffectMira::run(){
 
 // ----------------- Эффект "Часы Тетрис" (без даты)
 // Время собирается из падающих фигурок; используется общий рендерер с модулем TetrisClock.
+EffectFlipClock::EffectFlipClock(LedFB<CRGB> *framebuffer) : EffectCalc(framebuffer){
+    scale = 0;
+    _fb_sp = std::shared_ptr<LedFB<CRGB>>(framebuffer, [](LedFB<CRGB>*){});
+    _gfx = std::make_unique<LedFB_GFX>(_fb_sp);
+}
+
+void EffectFlipClock::load(){
+    _state.reset = true;
+    fb->clear();
+}
+
+void EffectFlipClock::setControl(size_t idx, int32_t value){
+    switch (idx){
+        case 0:
+            scale = constrain(value, 0, 8);
+            break;
+        case 1:
+            pos_x = (int16_t)constrain(value, -64, 64);
+            break;
+        case 2:
+            pos_y = (int16_t)constrain(value, -64, 64);
+            break;
+        case 3:
+            _seconds = value != 0;
+            _state.reset = true;
+            break;
+        case 4:
+            _use24h = value != 0;
+            _state.reset = true;
+            break;
+        case 5:
+            _blink_colon = value != 0;
+            break;
+        default:
+            EffectCalc::setControl(idx, value);
+    }
+}
+
+bool EffectFlipClock::run(){
+    time_t now = time(nullptr);
+    struct tm t;
+    localtime_r(&now, &t);
+    const uint32_t nowms = millis();
+    float phase = flipdraw::updateClockState(_state, t, _seconds, _use24h, nowms);
+    const int W = fb->w();
+    const int H = fb->h();
+    flipdraw::ClockLayout L = flipdraw::makeClockLayout(W, H, _seconds, false, (uint8_t)constrain(scale, 0, 8));
+    fb->clear();
+    if (_gfx)
+        flipdraw::drawClock(_gfx.get(), L, _state, phase, _blink_colon, nowms,
+                            0xFFFF, 0x2104, 0x0000, pos_x, pos_y);
+    return true;
+}
+
 void EffectTetrisClock::load(){
   fb->clear();
 }

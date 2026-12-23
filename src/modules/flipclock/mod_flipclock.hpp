@@ -5,6 +5,7 @@
 #include "modules/mod_manager.hpp"
 #include "display.hpp"
 #include "canvas/Arduino_Canvas_Mono.h"
+#include "flipclock_draw.hpp"
 
 // Модуль «Перекидные часы / Flip Clock» — полноэкранный оверлей в стиле
 // flipclock.online: карточки с цифрами и анимацией перелистывания.
@@ -14,6 +15,7 @@ class FlipClockModule : public GenericModule {
     bool _show_seconds{false};
     bool _use24h{true};
     bool _blink_colon{true};
+    uint8_t _scale{0};              // 0 = auto fit, 1..8 = digit pixel scale
     int16_t _pos_x{0}, _pos_y{0};   // clock position offset from center
     uint16_t _color_txt{0xFFFF};
     uint16_t _color_card{0x2104};
@@ -34,11 +36,7 @@ class FlipClockModule : public GenericModule {
     std::mutex _mtx;
     overlay_cb_t _cb{};
     bool _attached{false};
-    bool _reset{true};
-    bool _anim{false};
-    uint32_t _anim_start{0};
-    uint8_t _cur[6]{};
-    uint8_t _from[6]{};
+    flipdraw::ClockState _st;
 
     void _draw(LedFB_GFX *gfx);
 

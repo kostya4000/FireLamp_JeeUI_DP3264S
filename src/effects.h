@@ -42,6 +42,7 @@ JeeUI2 lib used under MIT License Copyright (c) 2019 Marsel Akhkamov
 #include "effectworker.h"
 #include "effectmath.h"
 #include "tetrisclock_draw.hpp"
+#include "flipclock_draw.hpp"
 //#include <TetrisMatrixDraw.h>
 
 #define NUMPALETTES 10
@@ -65,6 +66,23 @@ private:
     void setControl(size_t idx, int32_t value) override;
 public:
     EffectTetrisClock(LedFB<CRGB> *framebuffer) : EffectCalc(framebuffer){ speed = 5; scale = 0; }
+    bool run() override;
+};
+
+//-------------- Перекидные часы / Flip Clock (отдельный эффект, без даты)
+class EffectFlipClock : public EffectCalc {
+private:
+    flipdraw::ClockState _state{};
+    int16_t pos_x{0}, pos_y{0};
+    bool _seconds{false};
+    bool _use24h{true};
+    bool _blink_colon{true};
+    std::shared_ptr<LedFB<CRGB>> _fb_sp;
+    std::unique_ptr<LedFB_GFX> _gfx;
+    void load() override;
+    void setControl(size_t idx, int32_t value) override;
+public:
+    explicit EffectFlipClock(LedFB<CRGB> *framebuffer);
     bool run() override;
 };
 

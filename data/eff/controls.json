@@ -145,5 +145,15 @@
       {"label":"pos_x", "value":0, "min":-64, "max":64},
       {"label":"pos_y", "value":0, "min":-64, "max":64}
     ]
+  },
+  "flipclock":{
+    "ctrls":[
+      {"label":"scale", "value":0, "min":0, "max":8},
+      {"label":"pos_x", "value":0, "min":-64, "max":64},
+      {"label":"pos_y", "value":0, "min":-64, "max":64},
+      {"label":"seconds", "value":0, "min":0, "max":1},
+      {"label":"use24h", "value":1, "min":0, "max":1},
+      {"label":"blink_colon", "value":1, "min":0, "max":1}
+    ]
   }
 }

@@ -44,7 +44,7 @@
 #include "char_const.h"
 #include <mutex>
 
-#define MAX_NUM_OF_PROFILES 21
+#define MAX_NUM_OF_PROFILES 11
 
 static constexpr const char* T_ui_pages_module_prefix = "lampui.pages.module.";
 

@@ -1,5 +1,27 @@
 # Change Log
 
+## 4.2.64
+ - Power off: `EffectWorker::stop()` now clears the display synchronously so
+   turning the lamp off blanks the panel instead of leaving the last frame
+   frozen (previously clearing happened only on the next runner tick).
+ - Flip Clock module: added `scale` setting (0 = auto, 1..8);
+   layout rewritten (`makeClockLayout`) and verified for 64x32:
+   - auto scale 2x without seconds / 1x with seconds, manual scale clamped
+     down to fit width and height;
+   - 64x32 date row automatically bottom-anchored when `date_y=52` does not
+     fit, and the date mask width is clamped to the panel width (prevents
+     out-of-buffer writes);
+   - shared renderer extracted into `flipclock_draw.{hpp,cpp}`
+     (`ClockLayout`/`ClockState`/`makeClockLayout`/`updateClockState`/
+     `drawClock`).
+ - Flip Clock is now also a standalone effect `flipclock` (enum appended at
+   the end, effect list size 17/names 52, `/eff/flipclock.json` preset,
+   embedded controls manifest + WebUI `effControls.flipclock`): scale,
+   pos_x, pos_y, seconds, use24h, blink_colon; renders on black background
+   without date.
+ - Clock module profiles: `MAX_NUM_OF_PROFILES` set to 11 (slots 0..10);
+   WebUI profile/clone limits updated to 0..10.
+
 ## 4.2.63
  - Weather service icon: fixed wrong weather glyph mapping that drew a
    thunderstorm for winter snow:
