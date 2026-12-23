@@ -177,15 +177,13 @@ void Lamp::power(bool pwr){
     if(demoTask)
       demoTask->disable();
 
-    if(opts.flag.fadeEffects){
-      // need to fade
-      LEDFader::getInstance()->fadelight(0, FADE_TIME );
-      // бегунок эффектов будет выключен в функции _fadeEventHandler() по окончании затухания
-    } else {
-      // no need to fade
-      effectsTimer(false);
-      EVT_POST(LAMP_CHANGE_EVENTS, e2int(evt::lamp_t::pwroff));
-    }
+    // Power off must blank the panel immediately and unconditionally.
+    // Do not depend on the fade task/event round-trip here: a missed fadeEnd
+    // used to leave the last frame frozen on the panel.
+    effectsTimer(false);
+    display.clear();
+    _brightness(0, true);           // keep it dark even if a late frame arrives
+    EVT_POST(LAMP_CHANGE_EVENTS, e2int(evt::lamp_t::pwroff));
 
     // событие о выключении будет сгенерированно в ответ на событие от фейдера когда его работа завершится
   }
@@ -372,6 +370,7 @@ void Lamp::_fadeEventHandler(){
   if (!vopts.flag.pwrState){
     _swState.fadeState = 0;
     effectsTimer(false);
+    display.clear();
     EVT_POST(LAMP_CHANGE_EVENTS, e2int(evt::lamp_t::pwroff));
     return;
   }

@@ -1,5 +1,20 @@
 # Change Log
 
+## 4.2.65
+ - Flip Clock without seconds: HH:MM block is now centered as a whole
+   (hours group + colon + minutes group) instead of pinning hours to the left
+   edge and minutes to the right; small manual scales on 128x64 no longer
+   leave a huge gap in the middle. Applies to both module and effect.
+ - Flip Clock effect name: added `effNames.flipclock` to `ui.i18n.json`
+   (RU «Перекидные часы», EN «Flip Clock») — the effect list no longer shows
+   `undefined`.
+ - Clock module profiles: `MAX_NUM_OF_PROFILES` = 12 (slots 0..11), WebUI
+   select/clone limits updated to 0..11.
+ - Power off: `Lamp::power(false)` now stops the effect engine, calls
+   `display.clear()` and sets display brightness to 0 immediately; no
+   dependency on the fade-out task/fadeEnd event, so the panel cannot stay
+   frozen on the last frame.
+
 ## 4.2.64
  - Power off: `EffectWorker::stop()` now clears the display synchronously so
    turning the lamp off blanks the panel instead of leaving the last frame

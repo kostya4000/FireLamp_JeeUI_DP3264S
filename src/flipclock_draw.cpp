@@ -45,11 +45,9 @@ ClockLayout makeClockLayout(int W, int H, bool seconds, bool date_on, uint8_t sc
             while (3 * groupW + 2 * cg > W && cg > 2) --cg;
             if (3 * groupW + 2 * cg > W) return false;
         } else {
-            int margin = (W >= 120) ? 2 : 1;
-            if (2 * groupW + 2 * margin > W) {
-                margin = 0;
-                if (2 * groupW > W) return false;
-            }
+            int minGap = (cw * 3) / 5;
+            if (minGap < 4) minGap = 4;
+            if (2 * groupW + minGap > W) return false;
         }
         int avail = H - (date_on ? 12 : 0);
         if (avail < 8) avail = H;
@@ -78,17 +76,24 @@ ClockLayout makeClockLayout(int W, int H, bool seconds, bool date_on, uint8_t sc
         L.colonX[0] = margin + groupW + cg / 2;
         L.colonX[1] = margin + 2 * groupW + cg + cg / 2;
     } else {
+        // Center the whole HH:MM block (both groups + colon) instead of
+        // pinning hours to the left edge and minutes to the right edge.
+        // At small manual scales the old layout left a huge empty middle.
         int groupW = 2 * cw + gapPair;
-        int margin = (W >= 120) ? 2 : 1;
-        int colArea = W - 2 * groupW - 2 * margin;
-        if (colArea < 6){ margin = 0; colArea = W - 2 * groupW; }
-        if (colArea < 0) colArea = 0;
+        int groupGap = (cw * 3) / 5;
+        if (groupGap < 4) groupGap = 4;
+        if (groupGap < 6 && W >= 100) groupGap = 6;
+        if (2 * groupW + groupGap > W) groupGap = W - 2 * groupW;
+        if (groupGap < 0) groupGap = 0;
+        int total = 2 * groupW + groupGap;
+        int margin = (W - total) / 2;
+        if (margin < 0) margin = 0;
         L.cardX[0] = margin;
         L.cardX[1] = margin + cw + gapPair;
-        int gx2 = margin + groupW + colArea;
+        int gx2 = margin + groupW + groupGap;
         L.cardX[2] = gx2;
         L.cardX[3] = gx2 + cw + gapPair;
-        L.colonX[0] = margin + groupW + colArea / 2;
+        L.colonX[0] = margin + groupW + (groupGap + 1) / 2;
     }
 
     int avail = H - (date_on ? 12 : 0);
