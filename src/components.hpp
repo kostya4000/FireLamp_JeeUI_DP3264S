@@ -45,6 +45,13 @@
 // Manager that creates dynamicaly loaded components
 #include "modules/mod_manager.hpp"
 
+class TwoWire;
+
+struct I2CBusCfg {
+  int8_t sda{-1};
+  int8_t scl{-1};
+  bool configured{false};
+};
 
 class GPIO_Controller {
 public:
@@ -55,6 +62,14 @@ public:
   // load and set gpio configuration
   void setup_gpios();
 
+  // Returns the TwoWire instance for bus 0/1 if it was configured and started.
+  TwoWire* i2c_bus(uint8_t num) const;
+  bool i2c_configured(uint8_t num) const;
+
+  // Resets a stuck I2C bus (9 SCL clocks + STOP + re-init) and returns
+  // true if the controller was re-initialized successfully.
+  bool i2c_recover(uint8_t num);
+
 private:
   esp_event_handler_instance_t _change_events_hndlr = nullptr;
 
@@ -62,6 +77,9 @@ private:
   int32_t _fet{GPIO_NUM_NC};
   // active logic levels
   bool _fet_ll;
+
+  // I2C bus 0 / 1 pin configuration and state
+  I2CBusCfg _i2c[2];
 
   void _events_subsribe();
   void _events_unsubsribe();

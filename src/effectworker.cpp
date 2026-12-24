@@ -59,7 +59,7 @@ JeeUI2 lib used under MIT License Copyright (c) 2019 Marsel Akhkamov
 #define WRKR_TASK_NAME          "EFF_WRKR"
 
 #define MAX_NUM_OF_CTRL_PROFILES  10
-#define CFG_AUTOSAVE_TIMEOUT       (60*1000U)         // таймаут сохранения конфигурации эффекта, по умолчанию - 60 секунд
+#define CFG_AUTOSAVE_TIMEOUT       (5*1000U)          // таймаут сохранения конфигурации эффекта после последнего изменения, мс
 
 constexpr int target_fps{MAX_FPS};                     // desired FPS rate for effect runner
 constexpr int interframe_delay_ms = 1000 / target_fps;

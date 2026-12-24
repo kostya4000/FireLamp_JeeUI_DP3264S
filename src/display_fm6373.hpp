@@ -134,6 +134,11 @@ private:
     volatile uint32_t _frames = 0;
 
     uint8_t _brt = 255;
+    // Immediate panel blank flag. The DMA stream only changes when a new
+    // snapshot is published by engine_show(); clear()/brightness(0) must also
+    // reach the panel without waiting for another effect frame, otherwise a
+    // stopped worker leaves the last frame frozen on non-multiplexed controllers.
+    volatile bool _blank = false;
 
     std::shared_ptr<PixelDataBuffer<CRGB>> canvas;
     std::shared_ptr<PixelDataBuffer<CRGB>> backbuff;
@@ -313,6 +318,7 @@ private:
 
         {
             const CRGB *src = e->snap + (size_t)e->snap_idx * W * H;
+            const bool blank = e->_blank;
             uint32_t sph = t % SCAN_PERIOD;
             bool up = t < UPLOAD_CLOCKS;
 
@@ -330,7 +336,7 @@ private:
                     const uint16_t *sc = (up ? e->_scan_up : e->_scan_run) + sph;
                     if (r < H) {
                         const uint32_t x = (((p >> 4) & 7) << 4) + (p >> 7);
-                        const CRGB c = src[(((r + 1) & (H - 1)) * W) + x];
+                        const CRGB c = blank ? CRGB(0, 0, 0) : src[(((r + 1) & (H - 1)) * W) + x];
                         uint32_t rs = e->_bitseq8[c.r];
                         uint32_t gs = e->_bitseq8[c.g];
                         uint32_t bs = e->_bitseq8[c.b];
@@ -362,7 +368,7 @@ private:
                 const uint32_t k = (p >> 4) & 7;
                 uint32_t rs = 0, gs = 0, bs = 0;
                 if (r < H) {
-                    const CRGB c = src[(((r + 1) & (H - 1)) * W) + ((k << 4) + ch)];
+                    const CRGB c = blank ? CRGB(0, 0, 0) : src[(((r + 1) & (H - 1)) * W) + ((k << 4) + ch)];
                     rs = e->_bitseq8[c.r];
                     gs = e->_bitseq8[c.g];
                     bs = e->_bitseq8[c.b];
@@ -429,6 +435,7 @@ private:
         portENTER_CRITICAL(&snap_mux);
         snap_ready_idx = snap_write_idx;
         snap_ready = true;
+        _blank = false;          // a fresh frame always ends a blank state
         portEXIT_CRITICAL(&snap_mux);
     }
 
@@ -546,10 +553,14 @@ public:
     void clear() override {
         if (canvas) canvas->clear();
         if (backbuff) backbuff->clear();
+        portENTER_CRITICAL(&snap_mux);
+        _blank = true;
+        portEXIT_CRITICAL(&snap_mux);
     }
 
     uint8_t brightness(uint8_t b) override {
         _brt = b;
+        if (!b) _blank = true;
         return b;
     }
 

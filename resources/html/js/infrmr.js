@@ -340,10 +340,10 @@ function modcfg_import_json(event, arg, id){
       });
       const res = await resp.json();
       if (res.success) {
-        alert('Настройки модулей импортированы (' + res.files + ' файлов). Перезагрузка...');
+        alert('Настройки импортированы (' + res.files + ' файлов). Перезагрузка...');
         setTimeout(() => { fetch('/restart'); }, 800);
       } else {
-        alert('Ошибка импорта настроек модулей');
+        alert('Ошибка импорта настроек');
       }
     } catch (err) {
       alert('Ошибка импорта настроек: ' + err);

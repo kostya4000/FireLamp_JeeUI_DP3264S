@@ -547,6 +547,9 @@ public:
      */
     void autoSaveConfig(){ _effCfg.autosave(); }
 
+    // Flush current effect controls/presets to LittleFS immediately.
+    void saveConfig(){ _effCfg.autosave(true); }
+
     /**
      * @brief switch to the specified effect
      * 

@@ -37,8 +37,7 @@
 
 #pragma once
 #include "sensors.hpp"
-#include "bm8563.hpp"
-#include "uRTCLib.h"
+#include <Wire.h>
 
 // sensors types enum
 enum class rtc_chip_t{
@@ -52,36 +51,38 @@ class GenericRTC {
 
 public:
   GenericRTC(){};
+  virtual ~GenericRTC(){};
   virtual bool init() = 0;
-  virtual void get_tm(tm* time) = 0;
-  virtual void set(tm* time) = 0;
+  virtual bool get_tm(tm* time) = 0;
+  virtual bool set(tm* time) = 0;
 
 };
 
 class RTC_8563 : public GenericRTC {
-  arduino::bm8563 _rtc;
+  TwoWire* _w{nullptr};
 
 public:
-  RTC_8563(){};
-  bool init() override { return _rtc.initialize(); };
-  void get_tm(tm* time) override { return _rtc.now(time); };
-  void set(tm* time) override { _rtc.set(*time); };
+  explicit RTC_8563(TwoWire* w) : _w(w) {};
+  bool init() override;
+  bool get_tm(tm* time) override;
+  bool set(tm* time) override;
 };
 
 
 class RTC_DS32 : public GenericRTC {
-  uRTCLib _rtc;
+  TwoWire* _w{nullptr};
+  uint8_t _addr{0x68};
 public:
-  RTC_DS32(uint8_t model = URTCLIB_MODEL_DS3231){ _rtc.set_model(model); };
-  bool init() override { return _rtc.refresh(); };
-  void get_tm(tm* time) override;
-  void set(tm* time) override;
+  RTC_DS32(TwoWire* w, uint8_t addr = 0x68) : _w(w), _addr(addr) {};
+  bool init() override;
+  bool get_tm(tm* time) override;
+  bool set(tm* time) override;
 };
 
 
 
 class RTC_Clock : public GenericSensor {
-  rtc_chip_t _chip;
+  rtc_chip_t _chip{rtc_chip_t::na};
   std::unique_ptr <GenericRTC> _rtc;
 
 public:
@@ -92,10 +93,9 @@ public:
 
   bool init() override;
 
-  void poll() override {};
+  bool poll() override;
 
 private:
-  void _set_time_cb();
   void _init_from_utc_rtc();
   void _set_rtc_to_utc();
 };

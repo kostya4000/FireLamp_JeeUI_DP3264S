@@ -158,6 +158,7 @@ private:
     std::shared_ptr<PixelDataBuffer<CRGB>> backbuff;
     bool _active_buff = true;
     uint8_t _brt = 255;
+    volatile bool _blank = false;
     TaskHandle_t _task = nullptr;
     CRGB snap[2][W * H];
     volatile int snap_idx = 0;
@@ -166,6 +167,7 @@ private:
         auto *e = static_cast<FM6373BB_DisplayEngine *>(arg);
         for (;;) {
             const CRGB *s = e->snap[e->snap_idx];
+            const bool blank = e->_blank;
             for (int y = 0; y < H; ++y) {
                 e->oe_off();
                 set_row(y);
@@ -175,7 +177,7 @@ private:
                 for (int ch = 0; ch < 16; ++ch) {
                     for (int chip = 0; chip < 8; ++chip) {
                         const int x = chip * 16 + ch;
-                        const CRGB px = s[(size_t)sy * W + x];
+                        const CRGB px = blank ? CRGB(0, 0, 0) : s[(size_t)sy * W + x];
                         const uint8_t r = (uint16_t)px.r * e->_brt / 255;
                         const uint8_t g = (uint16_t)px.g * e->_brt / 255;
                         const uint8_t b = (uint16_t)px.b * e->_brt / 255;
@@ -215,6 +217,7 @@ private:
         const int w = 1 - snap_idx;
         for (size_t i = 0; i < (size_t)W * H; ++i) snap[w][i] = src[i];
         snap_idx = w;
+        _blank = false;
     }
 
 public:
@@ -237,8 +240,9 @@ public:
     void clear() override {
         if (canvas) canvas->clear();
         if (backbuff) backbuff->clear();
+        _blank = true;
     }
-    uint8_t brightness(uint8_t b) override { _brt = b; return b; }
+    uint8_t brightness(uint8_t b) override { _brt = b; if (!b) _blank = true; return b; }
 
     void doubleBuffer(bool active) override {
         if (active && !backbuff) { backbuff = std::make_shared<PixelDataBuffer<CRGB>>(canvas->size()); return; }

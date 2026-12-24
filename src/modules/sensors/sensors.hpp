@@ -14,15 +14,43 @@
 
 #pragma once
 #include "modules/mod_manager.hpp"
+#include <memory>
+#include <Wire.h>
 
 //Baro sensor
 //#include <EnvironmentCalculations.h>
-#include <BME280I2C.h>       //https://github.com/finitespace/BME280
+#include <BME280.h>       //https://github.com/finitespace/BME280
 // SGP30 gas sensor
 #include <SparkFun_SGP30_Arduino_Library.h>
-//Si7021 sensors
-#include "HTU2xD_SHT2x_Si70xx.h"
 
+// BME280 driver over an arbitrary TwoWire bus (the stock BME280I2C hardcodes
+// the global Wire object, which makes I2C-1 impossible).
+class BME280_Wire : public BME280 {
+  TwoWire* _w{nullptr};
+  uint8_t _addr{0x76};
+protected:
+  bool WriteRegister(uint8_t addr, uint8_t data) override;
+  bool ReadRegister(uint8_t addr, uint8_t data[], uint8_t length) override;
+public:
+  BME280_Wire(TwoWire* w, uint8_t addr = 0x76) : BME280(Settings()), _w(w), _addr(addr) {}
+};
+
+// Compact HTU2x / SHT2x / Si70xx driver over an arbitrary TwoWire bus.
+// Uses NOHOLD measurements (the sensor does not stretch SCL) so a stalled
+// conversion cannot lock the whole bus.
+class SHTxxDriver {
+  TwoWire* _w{nullptr};
+  uint8_t _addr{0x40};
+  uint8_t _model{5};        // same numbering as the WebUI: 0 HTU2x, 1 SHT2x, 2 Si700x, 3 Si701x, 4 Si702x, 5 auto
+  bool probeAddr(uint8_t addr);
+  bool writeBytes(const uint8_t* data, size_t n);
+  bool readBytes(uint8_t* data, size_t n);
+  bool readRaw(uint8_t cmd, uint16_t delay_ms, uint16_t& raw);
+  uint16_t readDeviceID();
+public:
+  bool begin(TwoWire* w, uint8_t model);
+  bool read(float& temp, float& rh);
+};
 
 // sensors types enum
 enum class sensor_t{
@@ -39,9 +67,11 @@ protected:
   sensor_t stype{sensor_t::na};
 
   // poll rate in seconds
-  uint32_t poll_rate;
+  uint32_t poll_rate{10};
   // last poll tstamp
-  uint32_t last_poll_tstamp;
+  uint32_t last_poll_tstamp{0};
+  // last initialization retry tstamp (offline recovery)
+  uint32_t last_retry_tstamp{0};
   // shows if sensor's health is OK
   bool online{false};
 
@@ -52,12 +82,14 @@ protected:
   float temp_offset{0.0f};
 
   // textq receiver
-  uint8_t scroller_id;
+  uint8_t scroller_id{0};
   const uint32_t message_id;
 
 public:
   // sensor unique id
   const int32_t id;
+  // I2C bus number (0 or 1)
+  uint8_t bus{0};
 
   GenericSensor(int32_t id) : message_id(random()), id(id) {}
 
@@ -83,8 +115,9 @@ public:
    * @brief poll sensor and publish it's data to text sink if needed
    * executed once a second by sensor manager, will check sensor's
    * poll rate value and call poll() method when needed
+   * Returns false if an I2C transaction failed (sensor marked offline).
    */
-  void run();
+  bool run();
 
   /**
    * @brief returns 'true' if sensor is initialized and operational
@@ -95,16 +128,23 @@ public:
    */
   bool getState(){ return online; }
 
-  // temporary enable/disable sensor
-  void setState(bool state){ online = state; }
+  // temporary enable/disable sensor; going offline schedules a retry
+  void setState(bool state){
+    online = state;
+    if (!state) last_retry_tstamp = millis();
+  }
+
+  // retry initialization now
+  void markRetry(){ last_retry_tstamp = millis(); }
+  uint32_t lastRetry() const { return last_retry_tstamp; }
 
 protected:
 
   /**
    * @brief poll sensor and publish it's data to sink if needed
-   * 
+   * returns false on I2C / CRC / timeout error
    */
-  virtual void poll() = 0;
+  virtual bool poll() = 0;
 
 };
 
@@ -124,19 +164,19 @@ private:
     String descr;
     uint32_t rate{10};
     uint8_t stream{0};
+    uint8_t bus{0};
   };
-
-  // i2c bus
-  int _i2c_scl{-1}, _i2c_sda{-1};
 
   SensorSlot _bosch;
   SensorSlot _sht;
   SensorSlot _sgp;
   bool _rtc_enabled{false};
   uint8_t _rtc_model{1};        // rtc_chip_t: 1=BM8563, 2=DS32xx, 3=DS1307
+  uint8_t _rtc_bus{0};
   String _rtc_descr{"RTC Clock"};
 
   void _poll_sensors();
+  void _recover_bus(uint8_t bus);
 
 public:
   SensorManager();
@@ -152,17 +192,6 @@ public:
   void start() override;
   void stop() override;
 
-
-  //bool getFormattedValues( char* str);
-  //bool getFormattedValues( String &str);
-
-  //void getSensorModel(char* str);
-  //void getSensorModel(String &str);
-
-  // temp sensor offset get/set
-  //float tempoffset();
-  //float tempoffset(float t);
-
 private:
   using sensor_pt = std::unique_ptr<GenericSensor>;
   // sensors modules container    TODO: this container need a locking when controled over asyncWS!
@@ -176,9 +205,9 @@ private:
  * 
  */
 class Sensor_Bosch : public GenericSensor {
-  BME280I2C _bosch;
+  std::unique_ptr<BME280_Wire> _bosch;
   // readings
- 	float temp, humidity, pressure;
+ 	float temp{0}, humidity{0}, pressure{0};
 
 public:
   Sensor_Bosch(int32_t id) : GenericSensor(id) {}
@@ -188,7 +217,7 @@ public:
 
   bool init() override;
 
-  void poll() override;
+  bool poll() override;
 
 
   static float RHtoAbsolute (float relHumidity, float tempC);
@@ -197,34 +226,34 @@ public:
 };
 
 /**
- * @brief Bosch BMP/BME sensor
+ * @brief SGP30 gas sensor
  * 
  */
 class Sensor_SGP : public GenericSensor {
-  uint32_t _pub_rate, last_pub_tstamp{0};
-  SGP30 _sensor;
+  uint32_t _pub_rate{10}, last_pub_tstamp{0};
+  std::unique_ptr<SGP30> _sensor;
   // readings
 
 public:
   Sensor_SGP(int32_t id) : GenericSensor(id) {}
-  ~Sensor_SGP();
+  ~Sensor_SGP(){}
 
 	void load_cfg(JsonVariantConst cfg) override;
 
   bool init() override;
 
-  void poll() override;
+  bool poll() override;
 };
 
 /**
- * @brief Si70xx sensor
+ * @brief HTU2x/SHT2x/Si70xx sensor
  * 
  */
 class Sensor_SiSHT : public GenericSensor {
-  uint8_t _sensor_model{0};
-  HTU2xD_SHT2x_SI70xx _sensor;
+  uint8_t _sensor_model{5};
+  SHTxxDriver _sensor;
   // readings
- 	float temp, humidity;
+ 	float temp{0}, humidity{0};
 
 public:
   Sensor_SiSHT(int32_t id) : GenericSensor(id) {}
@@ -233,5 +262,5 @@ public:
 
   bool init() override;
 
-  void poll() override;
+  bool poll() override;
 };

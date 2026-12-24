@@ -1,5 +1,34 @@
 # Change Log
 
+## 4.2.66
+ - FM6373 driver 7: power off from the Effects page (and any other power-off
+   path) now blanks the panel immediately instead of freezing the last frame.
+   The FM6373 DMA stream only updates on a published snapshot, and
+   `clear()`/`brightness(0)` did not push anything to the panel; added an
+   immediate blank flag consumed by the DMA row generator (and the bit-bang
+   FM6373 backend), cleared again when a fresh frame is published.
+ - Second I2C bus: GPIO / I2C-1 pins and enable flag from `/gpio.json` are now
+   initialized (Wire1) alongside I2C-0. Each local sensor (BME/BMP280,
+   SHT/HTU/Si70xx, SGP30) and RTC (BM8563 / DS3231 / DS1307) has its own
+   I2C bus selector (I2C-0 / I2C-1) in the WebUI and `/sensors.json`.
+   Sensor and RTC drivers rewritten to accept an arbitrary `TwoWire*`
+   (bus-aware BME280 adapter, compact SHT/HTU/Si70xx NOHOLD driver, SGP30
+   bus parameter, custom BM8563/DS32xx drivers).
+ - Long-term I2C reliability (sensors dropping after weeks in AP mode):
+   - bus transactions use a 100 ms timeout and SHT/HTU/Si70xx use NOHOLD
+     measurement commands (no SCL stretching that can lock the bus);
+   - every sensor validates data/CRC/I2C result and goes offline on error;
+     RTC is health-checked hourly;
+   - SensorManager retries offline sensors every 15 s and, after an I2C
+     error, performs a bus recovery (9 SCL clocks + STOP + re-init) and
+     re-initializes all sensors/RTC on that bus.
+ - Effects settings backup/restore like modules: `/api/modules/export` and
+   `/api/modules/import` now also include `/gpio.json`,
+   `/effects_idx.json` and per-effect `/eff/<effect>.json` preset files;
+   added Export/Import buttons on the Effects page. Effect control changes
+   autosave after 5 s and are flushed on lamp power off.
+ - BME/BMP280 init tries both 0x76 and 0x77 addresses.
+
 ## 4.2.65
  - Flip Clock without seconds: HH:MM block is now centered as a whole
    (hours group + colon + minutes group) instead of pinning hours to the left

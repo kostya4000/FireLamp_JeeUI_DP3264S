@@ -67,27 +67,91 @@ void GPIO_Controller::setup_gpios(){
     }
   }
 
-  JsonObject i2c0 = doc[T_i2c0];
-  if (!i2c0.isNull()){
-    // read i2c gpio's
-    int _i2c_scl = i2c0[T_scl] | -1;
-    int _i2c_sda = i2c0[T_sda] | -1;
+  const char* keys[2] = {T_i2c0, T_i2c1};
+  TwoWire* wires[2] = {&Wire, &Wire1};
+  for (uint8_t n = 0; n < 2; ++n){
+    _i2c[n] = I2CBusCfg{};
+    JsonObject o = doc[keys[n]];
+    if (o.isNull()) continue;
 
-    if (_i2c_sda == -1 || _i2c_scl == -1){
-      LOGE(T_sensors, printf, "i2c bus pins are not configured, sda:%d, scl:%d\n", _i2c_scl, _i2c_scl);
-      return;
+    // Old configs (and files created before the "enable" checkbox existed)
+    // have no enable key; treat that as enabled when valid pins are given.
+    bool en = o["enable"] | true;
+    int sda = o[T_sda] | -1;
+    int scl = o[T_scl] | -1;
+    if (!en){
+      LOGI(T_sensors, printf, "i2c%u disabled by config\n", n);
+      continue;
+    }
+    if (sda < 0 || scl < 0 || sda == scl){
+      LOGE(T_sensors, printf, "i2c%u bus pins are not configured, sda:%d, scl:%d\n", n, sda, scl);
+      continue;
     }
 
-    // init i2c bus
-    Wire.setPins(_i2c_sda, _i2c_scl);
-    if (!Wire.begin()){
-      LOGE(T_sensors, println, "i2c init err");
-    } else {
-      LOGI(T_sensors, printf, "i2c bus initialized, sda:%d, scl:%d\n", _i2c_scl, _i2c_scl);
+    TwoWire* w = wires[n];
+    w->setTimeOut(100);          // ms per transaction; prevents endless lockups
+    if (!w->begin((int)sda, (int)scl, 100000)){
+      LOGE(T_sensors, printf, "i2c%u init err, sda:%d, scl:%d\n", n, sda, scl);
+      continue;
     }
+    w->setClock(100000);
+    w->setTimeOut(100);
+    _i2c[n].sda = (int8_t)sda;
+    _i2c[n].scl = (int8_t)scl;
+    _i2c[n].configured = true;
+    LOGI(T_sensors, printf, "i2c%u bus initialized, sda:%d, scl:%d\n", n, sda, scl);
   }
+}
 
-  // todo: init second bus
+TwoWire* GPIO_Controller::i2c_bus(uint8_t num) const {
+  if (num > 1 || !_i2c[num].configured) return nullptr;
+  return num == 0 ? &Wire : &Wire1;
+}
+
+bool GPIO_Controller::i2c_configured(uint8_t num) const {
+  return num <= 1 && _i2c[num].configured;
+}
+
+bool GPIO_Controller::i2c_recover(uint8_t num) {
+  if (num > 1 || !_i2c[num].configured) return false;
+  TwoWire* w = (num == 0) ? &Wire : &Wire1;
+  const int sda = _i2c[num].sda;
+  const int scl = _i2c[num].scl;
+  LOGW(T_sensors, printf, "recovering i2c%u bus (sda:%d scl:%d)\n", num, sda, scl);
+
+  w->end();
+  delay(2);
+
+  // Bit-bang up to 9 clock pulses to release a slave that holds SDA low.
+  pinMode(sda, INPUT_PULLUP);
+  pinMode(scl, OUTPUT);
+  digitalWrite(scl, HIGH);
+  delayMicroseconds(10);
+  for (int i = 0; i < 9 && digitalRead(sda) == LOW; ++i){
+    digitalWrite(scl, LOW);
+    delayMicroseconds(10);
+    digitalWrite(scl, HIGH);
+    delayMicroseconds(10);
+  }
+  // Emit a STOP condition: SDA low -> high while SCL is high.
+  pinMode(sda, OUTPUT);
+  digitalWrite(sda, LOW);
+  delayMicroseconds(10);
+  digitalWrite(scl, HIGH);
+  delayMicroseconds(10);
+  digitalWrite(sda, HIGH);
+  delayMicroseconds(10);
+  pinMode(sda, INPUT_PULLUP);
+  pinMode(scl, INPUT_PULLUP);
+
+  w->setTimeOut(100);
+  bool ok = w->begin(sda, scl, 100000);
+  if (ok){
+    w->setClock(100000);
+    w->setTimeOut(100);
+  }
+  LOGI(T_sensors, printf, "i2c%u recovery %s\n", num, ok ? "ok" : "failed");
+  return ok;
 }
 
 void GPIO_Controller::_events_subsribe(){

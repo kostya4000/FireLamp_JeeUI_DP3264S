@@ -153,6 +153,15 @@ static const char* const kModCfgFiles[] = {
   "/modules.json", "/clock.json", "/weather.json", "/txtscroll.json",
   "/sensors.json", "/omnicron.json", "/narodmon.json"
 };
+// System config needed by sensors/modules and effect list metadata.
+static const char* const kSysCfgFiles[] = {
+  "/gpio.json", "/effects_idx.json"
+};
+static const char* const kEffLabels[] = {
+  "empty", "bouncingballs", "fireveil", "fire2012", "liquidlamp", "magma",
+  "metaballs", "nexus", "picassoBalls", "picassoShapes", "radialfire",
+  "smokeballs", "whirls", "noise3d", "flock", "tetris", "flipclock"
+};
 static const char* const kModLabels[] = {
   "alrmclock", "clock", "flipclock", "calendar", "tetrisclock", "mqttsensors", "nowplaying",
   "equalizer", "pixelclock", "weatherclock", "narodmon", "omnicron",
@@ -163,6 +172,19 @@ static bool modcfg_file_allowed(const char* path) {
   if (!path) return false;
   for (const char* p : kModCfgFiles)
     if (!strcmp(path, p)) return true;
+  for (const char* p : kSysCfgFiles)
+    if (!strcmp(path, p)) return true;
+  return false;
+}
+
+static bool modcfg_eff_file_allowed(const char* path) {
+  if (!path || strncmp(path, "/eff/", 5)) return false;
+  const char* name = path + 5;
+  const char* dot = strrchr(name, '.');
+  if (!dot || strcmp(dot, ".json")) return false;
+  size_t len = (size_t)(dot - name);
+  for (const char* lbl : kEffLabels)
+    if (strlen(lbl) == len && !strncmp(lbl, name, len)) return true;
   return false;
 }
 
@@ -176,13 +198,22 @@ static bool modcfg_label_allowed(const char* lbl) {
 static void modcfg_export_http(AsyncWebServerRequest* request) {
   JsonDocument doc;
   doc["format"] = "firelamp-module-backup";
-  doc["version"] = 1;
+  doc["version"] = 2;
   JsonObject files = doc["files"].to<JsonObject>();
-  for (const char* path : kModCfgFiles) {
-    if (!LittleFS.exists(path)) continue;
+  auto add_file = [&](const char* path){
+    if (!LittleFS.exists(path)) return;
     JsonDocument fdoc;
-    if (embuifs::deserializeFile(fdoc, path) || fdoc.isNull()) continue;
+    if (embuifs::deserializeFile(fdoc, path) || fdoc.isNull()) return;
     files[path].set(fdoc.as<JsonVariantConst>());
+  };
+  for (const char* path : kModCfgFiles) add_file(path);
+  for (const char* path : kSysCfgFiles) add_file(path);
+  // Per-effect control presets/profiles (including the currently active one).
+  for (const char* lbl : kEffLabels) {
+    String path("/eff/");
+    path += lbl;
+    path += ".json";
+    add_file(path.c_str());
   }
 
   JsonArray active = doc["active"].to<JsonArray>();
@@ -238,7 +269,7 @@ static void modcfg_import_http(AsyncWebServerRequest* request, JsonVariant& json
   int count = 0;
   for (JsonPair kv : files) {
     const char* path = kv.key().c_str();
-    if (!modcfg_file_allowed(path)) continue;
+    if (!modcfg_file_allowed(path) && !modcfg_eff_file_allowed(path)) continue;
     JsonDocument fdoc;
     fdoc.set(kv.value());
     if (embuifs::serialize2file(fdoc, path))

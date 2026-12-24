@@ -177,6 +177,9 @@ void Lamp::power(bool pwr){
     if(demoTask)
       demoTask->disable();
 
+    // Persist pending effect control changes before stopping the worker.
+    effwrkr.saveConfig();
+
     // Power off must blank the panel immediately and unconditionally.
     // Do not depend on the fade task/event round-trip here: a missed fadeEnd
     // used to leave the last frame frozen on the panel.
