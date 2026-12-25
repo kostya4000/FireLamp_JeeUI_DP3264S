@@ -1,5 +1,15 @@
 # Change Log
 
+## 4.2.70
+ - Added official ESP32 4 MiB build (`env:esp32_4M`) without the S-PWM/LCD_CAM
+   drivers: FM6373 (driver 7), DP3264S DMA/ring (drivers 8/9) are excluded;
+   supported panels are WS2812 RMT and universal HUB75 I2S (drivers 0..5).
+   Uses a 4 MiB partition layout with two 0x1C0000 OTA slots and 0x70000
+   LittleFS (`extra/esp32_4MiB_1c.csv`).
+ - HUB75 I2S now uses DMA double buffering with single-buffer fallback.
+ - Release artifacts include S3 16 MiB, Huidu HD-WF2 16 MiB and classic
+   ESP32 4 MiB images.
+
 ## 4.2.69
  - DP3264S DMA (driver 8): fixed periodic panel flicker introduced after
    v4.2.66. The 50 Hz compositor now runs on core 1 at effect-worker priority

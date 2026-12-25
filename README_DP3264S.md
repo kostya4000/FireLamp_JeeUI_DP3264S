@@ -703,6 +703,11 @@
   - `hdwf2_16mb` — Huidu HD-WF2 16 МБ: те же возможности и все драйверы,
     таблица разделов 16 МБ и Huidu-профиль в FS.
   Пины панели в обеих сборках задаются в веб-интерфейсе.
+- `env:esp32_4M` — классический ESP32 4 МБ **без S-PWM драйверов**:
+  FM6373 (driver 7), DP3264S DMA/ring (driver 8/9) в сборку не входят;
+  работают WS2812 RMT и универсальный HUB75 I2S (driver 0..5). Использует
+  таблицу разделов `extra/esp32_4MiB_1c.csv` (два OTA-слота по 0x1C0000 +
+  LittleFS 0x70000).
 - `README_DP3264S.md` — этот файл.
 
 ## Сборка и прошивка
@@ -715,6 +720,10 @@ pio run -e s3_16mb -t upload --upload-port /dev/ttyACM0
 # Huidu HD-WF2 16 МБ (все панели на выбор, пины в WebUI)
 pio run -e hdwf2_16mb
 pio run -e hdwf2_16mb -t upload --upload-port /dev/ttyACM0
+
+# Классический ESP32 4 МБ — БЕЗ S-PWM/LCD_CAM драйверов
+# (FM6373, DP3264S DMA/ring недоступны; только WS2812 и HUB75 I2S 0..5)
+pio run -e esp32_4M
 ```
 
 Платформа/ядро Arduino и библиотеки скачиваются PlatformIO автоматически
