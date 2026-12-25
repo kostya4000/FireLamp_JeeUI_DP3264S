@@ -56,6 +56,9 @@ void led_fb_setup();
 // driver 7, DP3264S DMA drivers 8/9) need the LCD_CAM peripheral initialised
 // before the Wi-Fi/PHY stack.
 static bool display_needs_early_start() {
+#if !defined(CONFIG_IDF_TARGET_ESP32S3)
+    return false;   // S-PWM/LCD_CAM backends are ESP32-S3 only
+#else
     File f = LittleFS.open("/display.json", "r");
     // Missing/broken config falls back to the DP3264S DMA panel, which also
     // needs LCD_CAM initialized before the Wi-Fi/PHY stack.
@@ -71,6 +74,7 @@ static bool display_needs_early_start() {
     if (dtype.is<int>())
         return dtype.as<int>() == 1;
     return !doc["hub75"].isNull();
+#endif
 }
 
 

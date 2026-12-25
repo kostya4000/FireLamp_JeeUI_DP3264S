@@ -46,10 +46,13 @@ An object file for LED output devices, backends and buffers
 #include "devices.h"
 #include "embuifs.hpp"
 #include "char_const.h"
+#include <sdkconfig.h>
+#if defined(CONFIG_IDF_TARGET_ESP32S3)
 #include "display_dp3264s_dma.hpp"
 #include "display_dp3264s_ring.hpp"
 #include "display_fm6373.hpp"
 #include "display_fm6373_bb.hpp"
+#endif
 #include "display_hub75_i2s.hpp"
 #include "log.h"
 
@@ -175,6 +178,7 @@ void hub75_read_pins(const JsonDocument &doc, Hub75Pins &p) {
     p.fmgain = (uint8_t)(h[T_fmgain] | 255);
 }
 
+#if defined(CONFIG_IDF_TARGET_ESP32S3)
 DP3264S_DMA_Pins dp3264s_pins(const Hub75Pins &p) {
     DP3264S_DMA_Pins d;
     d.r0 = p.r1; d.g0 = p.g1; d.b0 = p.b1;
@@ -184,6 +188,7 @@ DP3264S_DMA_Pins dp3264s_pins(const Hub75Pins &p) {
     d.pclk = 17;   // LCD_CAM PCLK, not wired to the panel and not in the UI
     return d;
 }
+#endif
 
 } // namespace
 
@@ -192,7 +197,7 @@ bool LEDDisplay::start(){
     if (_dengine) return true;   // Overlay engine already running
     LOGI("Display", println, "Starting display");
 
-#ifdef FM6373_DEFAULT_DRIVER
+#if defined(FM6373_DEFAULT_DRIVER) && defined(CONFIG_IDF_TARGET_ESP32S3)
     // Dedicated FM6373 build: driver is fixed, pins/clock still come from
     // the WebUI display.json.
     {
@@ -207,9 +212,15 @@ bool LEDDisplay::start(){
 #endif
 
     JsonDocument doc;
-    // если конфиг отсутствует — запускаем нашу панель DP3264S 128x64 на DMA
-    if (embuifs::deserializeFile(doc, TCONST_fcfg_display))
+    if (embuifs::deserializeFile(doc, TCONST_fcfg_display)) {
+#if defined(CONFIG_IDF_TARGET_ESP32S3)
+        // если конфиг отсутствует — запускаем нашу панель DP3264S 128x64 на DMA
         return _start_dp3264s_dma(Hub75Pins{});
+#else
+        LOGE(T_Display, println, "display.json is missing; configure display in WebUI");
+        return false;
+#endif
+    }
 
     // Явный dtype имеет приоритет: после переключения типа дисплея в конфиге
     // могут оставаться оба объекта (hub75 и ws2812).
@@ -314,12 +325,24 @@ bool LEDDisplay::_start_hub75(const JsonDocument& doc){
     // migrated to the DMA backend so the panel does not stay dark.
     const int driver = h[T_shift_drv] | 0;
     if (driver == 6) {
+#if defined(CONFIG_IDF_TARGET_ESP32S3)
         LOGW(T_Display, println, "DP3264S bit-bang driver removed, using DMA driver 8");
         return _start_dp3264s_dma(ui_pins);
+#else
+        LOGE(T_Display, println, "DP3264S/FM6373 S-PWM drivers are not available on ESP32 (S3 only)");
+        return false;
+#endif
     }
+#if defined(CONFIG_IDF_TARGET_ESP32S3)
     if (driver == 7) return _start_fm6373(ui_pins);
     if (driver == 8) return _start_dp3264s_dma(ui_pins);
     if (driver == 9) return _start_dp3264s_ring(ui_pins);
+#else
+    if (driver == 7 || driver == 8 || driver == 9) {
+        LOGE(T_Display, printf, "HUB75 driver %d is ESP32-S3 only; select driver 0..5\n", driver);
+        return false;
+    }
+#endif
 
 #ifndef LEDFB_WITH_HUB75_I2S
     LOGE(T_Display, println, "HUB75 I2S backend is disabled in build flags");
@@ -360,7 +383,7 @@ bool LEDDisplay::_start_hub75(const JsonDocument& doc){
         static_cast<HUB75_I2S_CFG::shift_driver>(driver);
 
     HUB75_I2S_CFG cfg(
-        w, height, 1, pins, shift_driver, HUB75_I2S_CFG::TYPE138, false, clk,
+        w, height, 1, pins, shift_driver, HUB75_I2S_CFG::TYPE138, true, clk,
         (uint8_t)(h[T_lat_blank] | 2),
         h[T_clk_phase],
         (uint16_t)(h[T_min_refresh] | 60),
@@ -371,11 +394,20 @@ bool LEDDisplay::_start_hub75(const JsonDocument& doc){
     LOGI(T_Display, printf, "starting generic HUB75 I2S engine %ux%u driver=%d\n",
          w, height, driver);
 
+    // Double buffering is required to avoid flicker while updating pixels.
+    // If there is not enough RAM for two DMA framebuffers (old ESP32 without
+    // PSRAM), fall back to a single buffer instead of refusing to start.
     auto *i2s_engine = new LegacyHUB75I2SDisplayEngine(cfg);
     if (!i2s_engine->ready()) {
         delete i2s_engine;
-        LOGE(T_Display, println, "MatrixPanel_I2S_DMA initialization failed");
-        return false;
+        LOGW(T_Display, println, "HUB75 I2S double buffer failed (low RAM), retrying single buffer");
+        cfg.double_buff = false;
+        i2s_engine = new LegacyHUB75I2SDisplayEngine(cfg);
+        if (!i2s_engine->ready()) {
+            delete i2s_engine;
+            LOGE(T_Display, println, "MatrixPanel_I2S_DMA initialization failed");
+            return false;
+        }
     }
 
     _dengine = i2s_engine;
@@ -386,6 +418,7 @@ bool LEDDisplay::_start_hub75(const JsonDocument& doc){
 #endif
 }
 
+#if defined(CONFIG_IDF_TARGET_ESP32S3)
 bool LEDDisplay::_start_fm6373(const Hub75Pins &p) {
     if (_dengine) return false;
 
@@ -448,7 +481,11 @@ bool LEDDisplay::_start_dp3264s_dma(const Hub75Pins &p) {
     }
     _dengine = eng;
     _setup_buffers(w, h);
-    _start_compositor();
+    // DP3264S DMA builder/sender tasks run on core 1 (same as effectworker);
+    // keep the compositor there at the same priority as before v4.2.67.
+    // Running it concurrently on core 0 contends with LCD_CAM/GDMA PSRAM
+    // streaming and causes periodic flicker on the 3264 panel.
+    _start_compositor(CONFIG_ARDUINO_RUNNING_CORE, 1);
     brightness(_brt);
     return true;
 }
@@ -484,6 +521,8 @@ bool LEDDisplay::_start_dp3264s_ring(const Hub75Pins &p) {
     brightness(_brt);
     return true;
 }
+
+#endif
 
 /*
 std::shared_ptr< LedFB<uint16_t> > LEDDisplay::getOverlay(){
@@ -616,10 +655,10 @@ void LEDDisplay::_setup_buffers(uint16_t w, uint16_t h){
   _gfx    = std::make_shared<LedFB_GFX>(_outfb);
 }
 
-void LEDDisplay::_start_compositor(){
+void LEDDisplay::_start_compositor(int core, int prio_off){
   if (_comp_task) return;
   if (xTaskCreatePinnedToCore(_compositorTask, "disp_comp", 6144, this,
-                              tskIDLE_PRIORITY + 2, &_comp_task, 0) != pdPASS){
+                              tskIDLE_PRIORITY + prio_off, &_comp_task, core) != pdPASS){
     _comp_task = nullptr;
     LOGE(T_Display, println, "failed to start display compositor task");
   } else {

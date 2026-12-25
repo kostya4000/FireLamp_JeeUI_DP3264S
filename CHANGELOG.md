@@ -1,5 +1,23 @@
 # Change Log
 
+## 4.2.69
+ - DP3264S DMA (driver 8): fixed periodic panel flicker introduced after
+   v4.2.66. The 50 Hz compositor now runs on core 1 at effect-worker priority
+   for the DP3264S DMA backend (same core/priority class as the LCD_CAM/GDMA
+   builder/sender tasks and the pre-4.2.67 worker), avoiding concurrent
+   PSRAM/cache contention with the continuous panel stream. FM6373 and other
+   backends keep the separate core-0 compositor.
+ - DP3264S DMA frame buffers `_user`, `_frame`, `_build_a` moved from PSRAM to
+   internal RAM (and unused `_build_b` removed): lower PSRAM traffic, faster
+   raster conversion/stream preparation, lower inter-frame gap.
+ - Universal HUB75 I2S (drivers 0..5): enabled DMA double buffering and
+   `flipDMABuffer()` after each frame; this removes periodic flicker on
+   single-buffer pixel updates. Falls back to single buffering if RAM is too
+   low (classic ESP32 without PSRAM).
+ - Source can be built for classic ESP32 (4 MB) without the S-PWM/LCD_CAM
+   drivers: FM6373/DP3264S backends are guarded to ESP32-S3, and main.cpp
+   skips early LCD_CAM display startup on other targets.
+
 ## 4.2.68
  - Overlay callbacks no longer skip frames on lock contention. `display.show()`
    snapshots the overlay stack under its mutex and invokes callbacks without

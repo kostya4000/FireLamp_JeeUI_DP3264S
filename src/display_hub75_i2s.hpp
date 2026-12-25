@@ -26,6 +26,11 @@ class LegacyHUB75I2SDisplayEngine final : public DisplayEngine<CRGB> {
             panel.drawPixelRGB888(i % width, i / width,
                                   (*src)[i].r, (*src)[i].g, (*src)[i].b);
         }
+        // With DMA double buffering enabled, pixel writes go to the back
+        // buffer; publish the completed frame atomically with a flip. Without
+        // it the DMA scans a buffer that is being modified pixel-by-pixel and
+        // the panel visibly flickers/blinks.
+        panel.flipDMABuffer();
     }
 
 public:
@@ -42,6 +47,7 @@ public:
         if (canvas) canvas->clear();
         if (backbuff) backbuff->clear();
         panel.clearScreen();
+        panel.flipDMABuffer();   // show blank immediately in double-buffer mode
     }
 
     uint8_t brightness(uint8_t value) override {

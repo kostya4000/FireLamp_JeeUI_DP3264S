@@ -155,7 +155,7 @@ class LEDDisplay {
     bool _start_fm6373(const Hub75Pins &pins);
 
     void _setup_buffers(uint16_t w, uint16_t h);
-    void _start_compositor();
+    void _start_compositor(int core = 0, int prio_off = 2);
     static void _compositorTask(void* arg);
     void _compositorLoop();
 

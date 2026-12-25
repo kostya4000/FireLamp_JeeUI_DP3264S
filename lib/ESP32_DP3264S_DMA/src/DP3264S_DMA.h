@@ -70,10 +70,12 @@ private:
     DP3264S_DMA_Bus _bus;
     uint16_t *_slots = nullptr;
 
-    uint16_t _user[WIDTH * HEIGHT] = {};
-    uint16_t _frame[WIDTH * HEIGHT] = {};
-    uint16_t _build_a[WIDTH * HEIGHT] = {};
-    uint16_t _build_b[WIDTH * HEIGHT] = {};
+    // Internal-RAM frame buffers (allocated in begin()): keeping these out of
+    // PSRAM avoids CPU cache traffic competing with the LCD_CAM/GDMA stream.
+    static constexpr size_t NPIX = (size_t)WIDTH * HEIGHT;
+    uint16_t *_user = nullptr;
+    uint16_t *_frame = nullptr;
+    uint16_t *_build_a = nullptr;
     volatile uint32_t _frame_seq = 0;
     volatile uint32_t _built_seq = 0;
 

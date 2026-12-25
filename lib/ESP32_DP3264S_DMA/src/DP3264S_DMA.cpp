@@ -15,9 +15,30 @@ DP3264S_DMA::~DP3264S_DMA() {
 bool DP3264S_DMA::begin(const Pins &pins, uint32_t pclk_hz, int core) {
     if (_ready) return true;
 
+    auto alloc_internal = [](size_t bytes) -> uint16_t * {
+        void *p = heap_caps_malloc(bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+        if (p) memset(p, 0, bytes);
+        return (uint16_t *)p;
+    };
+    const size_t fb_bytes = NPIX * sizeof(uint16_t);
+    _user = alloc_internal(fb_bytes);
+    _frame = alloc_internal(fb_bytes);
+    _build_a = alloc_internal(fb_bytes);
+    if (!_user || !_frame || !_build_a) {
+        if (_user) { heap_caps_free(_user); _user = nullptr; }
+        if (_frame) { heap_caps_free(_frame); _frame = nullptr; }
+        if (_build_a) { heap_caps_free(_build_a); _build_a = nullptr; }
+        return false;
+    }
+
     _slots = (uint16_t *)heap_caps_aligned_alloc(
         64, SLOTS * SLOT_WORDS * sizeof(uint16_t), MALLOC_CAP_SPIRAM);
-    if (!_slots) return false;
+    if (!_slots) {
+        heap_caps_free(_user); _user = nullptr;
+        heap_caps_free(_frame); _frame = nullptr;
+        heap_caps_free(_build_a); _build_a = nullptr;
+        return false;
+    }
 
     DP3264S_DMA_Bus::Config cfg;
     cfg.pins = pins;
@@ -62,7 +83,7 @@ bool DP3264S_DMA::begin(const Pins &pins, uint32_t pclk_hz, int core) {
 }
 
 void DP3264S_DMA::end() {
-    if (!_ready && !_slots) return;
+    if (!_ready && !_slots && !_user && !_frame && !_build_a) return;
     _ready = false;
     vTaskDelay(pdMS_TO_TICKS(120));
     if (_builder) { vTaskDelete(_builder); _builder = nullptr; }
@@ -72,6 +93,9 @@ void DP3264S_DMA::end() {
         heap_caps_free(_slots);
         _slots = nullptr;
     }
+    if (_user) { heap_caps_free(_user); _user = nullptr; }
+    if (_frame) { heap_caps_free(_frame); _frame = nullptr; }
+    if (_build_a) { heap_caps_free(_build_a); _build_a = nullptr; }
 }
 
 void DP3264S_DMA::flushSlot(const void *p, size_t bytes) {
@@ -92,7 +116,7 @@ static inline uint16_t scale565(uint16_t c, uint8_t level) {
 void DP3264S_DMA::show() {
     _frameMtx.lock();
     if (_brightness >= 255) {
-        memcpy(_frame, _user, sizeof(_frame));
+        memcpy(_frame, _user, NPIX * sizeof(uint16_t));
     } else {
         for (size_t i = 0; i < (size_t)WIDTH * HEIGHT; ++i)
             _frame[i] = scale565(_user[i], _brightness);
@@ -104,7 +128,7 @@ void DP3264S_DMA::show(const uint16_t *frame) {
     if (!frame) return;
     _frameMtx.lock();
     if (_brightness >= 255) {
-        memcpy(_frame, frame, sizeof(_frame));
+        memcpy(_frame, frame, NPIX * sizeof(uint16_t));
     } else {
         for (size_t i = 0; i < (size_t)WIDTH * HEIGHT; ++i)
             _frame[i] = scale565(frame[i], _brightness);
@@ -139,7 +163,7 @@ void DP3264S_DMA::builderTask(void *arg) {
         // One frame per transfer. DMA tasks live on core 1, away from
         // Wi-Fi; this keeps the full frame rate without duplicated frames.
         e->_frameMtx.lock();
-        memcpy(e->_build_a, e->_frame, sizeof(e->_frame));
+        memcpy(e->_build_a, e->_frame, NPIX * sizeof(uint16_t));
         e->_frameMtx.unlock();
 
         uint16_t *dst = e->slot(idx);
