@@ -1,5 +1,23 @@
 # Change Log
 
+## 4.2.67
+ - Display composition rewritten: the effect working canvas is now always
+   separate from the output canvas. Effects draw only into their own frame
+   buffer; every output frame copies it to the engine buffer and draws
+   overlays on that fresh copy. The old `canvasProtect` copy/flip hack is no
+   longer used.
+   - fixes overlay layers (clock, scrolling text, sensors, etc.) being baked
+     into/smearing into effects and flickering on effects that keep persistent
+     canvas state;
+   - fixes torn/jerky scrolling text on double-buffered/heavy effects.
+ - Added a fixed-rate 50 Hz display compositor task independent of the effect
+   worker. The effect worker now publishes completed frames as snapshots;
+   overlays are composed and submitted to the panel even while a heavy effect
+   is still calculating or when `run()` skips a frame. Smooth scrolling and
+   clock updates no longer depend on the effect's frame rate.
+ - Applies to all panel backends (DP3264S DMA/ring, FM6373 DMA/bit-bang,
+   generic HUB75 I2S, WS2812 RMT).
+
 ## 4.2.66
  - FM6373 driver 7: power off from the Effects page (and any other power-off
    path) now blanks the panel immediately instead of freezing the last frame.

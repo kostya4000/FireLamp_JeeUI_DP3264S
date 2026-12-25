@@ -41,6 +41,8 @@ A header file for LED output devices, backends and buffers
 */
 
 #pragma once
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 #include "ledfb_esp32.hpp"
 #include "ledstripe.hpp"
 #include "ArduinoJson.h"
@@ -107,11 +109,26 @@ class LEDDisplay {
     // flag marking use of a double buffer
     bool _use_db = false;
 
-    // LED stripe matrix with a desired topology and layout / or HUB75 panel buffer
+    // Effect working framebuffer. Effects draw here; overlays never touch it.
+    std::shared_ptr< PixelDataBuffer<CRGB> > _effbuf;
     std::shared_ptr< LedFB<CRGB> > _canvas;
 
-    // GFX object
+    // Latest completed effect frame (snapshot) copied from _effbuf by the
+    // effect worker. The compositor task reads it independently of effect
+    // computation, so scroll text/clock overlays stay smooth on heavy effects.
+    std::shared_ptr< PixelDataBuffer<CRGB> > _snap;
+    std::mutex _snap_mtx;
+
+    // Engine output framebuffer and LedFB/GFX wrappers used for composition.
+    std::shared_ptr< PixelDataBuffer<CRGB> > _outbuf;
+    std::shared_ptr< LedFB<CRGB> > _outfb;
+
+    // GFX object (wraps _outfb, handed to overlay callbacks)
     std::shared_ptr< LedFB_GFX > _gfx;
+
+    // Output compositor task (fixed-rate overlay compositing + panel submit)
+    TaskHandle_t _comp_task = nullptr;
+    volatile bool _comp_active = false;
 
     // Addresable led strip topology transformation object
     LedTiles tiles;
@@ -136,6 +153,11 @@ class LEDDisplay {
     bool _start_dp3264s_dma(const Hub75Pins &pins);
     bool _start_dp3264s_ring(const Hub75Pins &pins);
     bool _start_fm6373(const Hub75Pins &pins);
+
+    void _setup_buffers(uint16_t w, uint16_t h);
+    void _start_compositor();
+    static void _compositorTask(void* arg);
+    void _compositorLoop();
 
 public:
 
@@ -180,8 +202,14 @@ public:
 
     std::shared_ptr< LedFB<CRGB> > getCanvas() { return _canvas; }
 
-    // draw data to display
+    // Compose the latest effect snapshot + overlays and submit to panel.
     void show();
+
+    // Effect worker calls this after it has rendered a new frame into _canvas.
+    void publishEffectFrame();
+
+    // Enable/disable the fixed-rate output compositor (lamp/effect active).
+    void setEffectActive(bool active);
 
     /**
      * @brief apply overlay to canvas
@@ -189,13 +217,8 @@ public:
      */
     //void overlay_render();
 
-    // Wipe all layers and buffers
-    void clear(){
-        if (_dengine){
-            std::lock_guard<std::mutex> lock(_dbuff_mtx);
-            _dengine->clear();
-        }
-    };
+    // Wipe all layers and buffers (effect canvas, snapshot, output, panel)
+    void clear();
 
     // backend brightness control
     uint8_t brightness(uint8_t brt);

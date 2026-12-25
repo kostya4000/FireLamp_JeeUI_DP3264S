@@ -273,11 +273,15 @@ bool LEDDisplay::_start_rmt_engine(){
   // create new led strip object using our configured pin
   _dengine = new ESP32RMTDisplayEngine(_gpio, _color_ordr, tiles.canvas_w() * tiles.canvas_h());
 
-  // attach buffer to an object that will perform matrix layout trasformation on buffer access
+  // Attach logical canvases (effect canvas and composite output canvas) with
+  // the matrix layout mapper. Overlays draw into _gfx (_outfb), never into the
+  // effect framebuffer.
   if (!_canvas){
-      _canvas = std::make_shared< LedFB<CRGB> >(tiles.canvas_w(), tiles.canvas_h(), _dengine->getBuffer());
-      _canvas->setRemapFunction( [this](unsigned w, unsigned h, unsigned x, unsigned y) -> size_t { return this->tiles.transpose(w, h, x, y); } );
-    _gfx = std::make_shared< LedFB_GFX >(_canvas);
+    _setup_buffers(tiles.canvas_w(), tiles.canvas_h());
+    auto remap = [this](unsigned w, unsigned h, unsigned x, unsigned y) -> size_t { return this->tiles.transpose(w, h, x, y); };
+    _canvas->setRemapFunction(remap);
+    _outfb->setRemapFunction(remap);
+    _start_compositor();
   }
 
   brightness(_brt);   // reset FastLED brightness level
@@ -375,9 +379,8 @@ bool LEDDisplay::_start_hub75(const JsonDocument& doc){
     }
 
     _dengine = i2s_engine;
-    _canvas = std::make_shared<LedFB<CRGB>>(
-        w, height, _dengine->getBuffer());
-    _gfx = std::make_shared<LedFB_GFX>(_canvas);
+    _setup_buffers(w, height);
+    _start_compositor();
     brightness(_brt);
     return true;
 #endif
@@ -411,9 +414,8 @@ bool LEDDisplay::_start_fm6373(const Hub75Pins &p) {
          w, h, (unsigned)fp.pclk, fp.r0, fp.g0, fp.b0, fp.r1, fp.g1, fp.b1,
          fp.clk, fp.lat, fp.oe, fp.a, fp.b, fp.c);
     _dengine = new FM6373_DisplayEngine(fp);
-    _canvas = std::make_shared<LedFB<CRGB>>(
-        w, h, _dengine->getBuffer());
-    _gfx = std::make_shared<LedFB_GFX>(_canvas);
+    _setup_buffers(w, h);
+    _start_compositor();
     brightness(_brt);
     return true;
 }
@@ -445,9 +447,8 @@ bool LEDDisplay::_start_dp3264s_dma(const Hub75Pins &p) {
         return false;
     }
     _dengine = eng;
-    _canvas = std::make_shared<LedFB<CRGB>>(
-        w, h, _dengine->getBuffer());
-    _gfx = std::make_shared<LedFB_GFX>(_canvas);
+    _setup_buffers(w, h);
+    _start_compositor();
     brightness(_brt);
     return true;
 }
@@ -478,9 +479,8 @@ bool LEDDisplay::_start_dp3264s_ring(const Hub75Pins &p) {
         return _start_dp3264s_dma(p);
     }
     _dengine = eng;
-    _canvas = std::make_shared<LedFB<CRGB>>(
-        w, h, _dengine->getBuffer());
-    _gfx = std::make_shared<LedFB_GFX>(_canvas);
+    _setup_buffers(w, h);
+    _start_compositor();
     brightness(_brt);
     return true;
 }
@@ -528,10 +528,12 @@ void LEDDisplay::updateStripeLayout(uint16_t w, uint16_t h, uint16_t wcnt, uint1
     if (w != tiles.tile_w() || h != tiles.tile_h() || wcnt != tiles.tile_wcnt() || hcnt != tiles.tile_hcnt()){
         if (!_dengine) return;  // no engine running
 
+        std::lock_guard<std::mutex> lock(_dbuff_mtx);
         _dengine->clear();
-        _canvas->resize(w*wcnt, h*hcnt);
-        //auto instance = _ovr.lock();
-        //if (instance) instance->resize(w*wcnt, h*hcnt);
+        if (_canvas) _canvas->resize(w*wcnt, h*hcnt);
+        if (_outfb) _outfb->resize(w*wcnt, h*hcnt);
+        if (_snap) _snap->resize((size_t)w*wcnt*h*hcnt);
+        if (_outfb) _gfx = std::make_shared<LedFB_GFX>(_outfb);
         tiles.setTileDimensions(w, h, wcnt, hcnt);
     }
     print_stripe_cfg();
@@ -603,37 +605,102 @@ int LEDDisplay::getColorOrder() const {
     };
 }
 
-void LEDDisplay::show(){
+void LEDDisplay::_setup_buffers(uint16_t w, uint16_t h){
   if (!_dengine) return;
-  if (_use_db){
-    std::lock_guard<std::mutex> lock(_dbuff_mtx);
-    // save buffer content
-    _dengine->copyFront2Back();
+  _outbuf = _dengine->getBuffer();
+  if (!_outbuf) return;
+  _effbuf = std::make_shared<PixelDataBuffer<CRGB>>((size_t)w * h);
+  _snap   = std::make_shared<PixelDataBuffer<CRGB>>((size_t)w * h);
+  _canvas = std::make_shared<LedFB<CRGB>>(w, h, _effbuf);
+  _outfb  = std::make_shared<LedFB<CRGB>>(w, h, _outbuf);
+  _gfx    = std::make_shared<LedFB_GFX>(_outfb);
+}
+
+void LEDDisplay::_start_compositor(){
+  if (_comp_task) return;
+  if (xTaskCreatePinnedToCore(_compositorTask, "disp_comp", 6144, this,
+                              tskIDLE_PRIORITY + 2, &_comp_task, 0) != pdPASS){
+    _comp_task = nullptr;
+    LOGE(T_Display, println, "failed to start display compositor task");
+  } else {
+    LOGI(T_Display, println, "display compositor started (50 Hz)");
+  }
+}
+
+void LEDDisplay::_compositorTask(void* arg){
+  static_cast<LEDDisplay*>(arg)->_compositorLoop();
+}
+
+void LEDDisplay::_compositorLoop(){
+  TickType_t last = xTaskGetTickCount();
+  const TickType_t period = pdMS_TO_TICKS(20);   // 50 Hz output cadence
+  for (;;){
+    vTaskDelayUntil(&last, period);
+    if (_comp_active) show();
+  }
+}
+
+void LEDDisplay::publishEffectFrame(){
+  if (!_effbuf || !_snap) return;
+  std::lock_guard<std::mutex> lock(_snap_mtx);
+  const size_t n = std::min(_effbuf->size(), _snap->size());
+  if (n)
+    memcpy(_snap->data().data(), _effbuf->data().data(), n * sizeof(CRGB));
+}
+
+void LEDDisplay::setEffectActive(bool active){
+  if (!active){
+    _comp_active = false;
+    if (_snap){
+      std::lock_guard<std::mutex> lock(_snap_mtx);
+      _snap->clear();
+    }
+  } else {
+    _comp_active = true;
+  }
+}
+
+void LEDDisplay::clear(){
+  std::lock_guard<std::mutex> lock(_dbuff_mtx);
+  if (_effbuf) _effbuf->clear();
+  if (_snap){
+    std::lock_guard<std::mutex> slock(_snap_mtx);
+    _snap->clear();
+  }
+  if (_outbuf) _outbuf->clear();
+  if (_dengine) _dengine->clear();
+}
+
+void LEDDisplay::show(){
+  if (!_dengine || !_outbuf || !_snap) return;
+  std::lock_guard<std::mutex> lock(_dbuff_mtx);
+
+  // 1. Copy the latest completed effect frame into the output canvas.
+  {
+    std::lock_guard<std::mutex> slock(_snap_mtx);
+    const size_t n = std::min(_snap->size(), _outbuf->size());
+    if (n)
+      memcpy(_outbuf->data().data(), _snap->data().data(), n * sizeof(CRGB));
   }
 
-  // for all overlay structs in stack call a callback function that will render it over canvas
+  // 2. Draw all overlays on top of a fresh copy of the effect frame.
   {
-    std::lock_guard<std::mutex> lock(_stack_mtx);
+    std::lock_guard<std::mutex> slock(_stack_mtx);
     // stack is kept sorted by layer (ascending) in attachOverlay()
     for (auto &s : _stack)
-      s.callback( _gfx.get() );
+      if (s.callback) s.callback(_gfx.get());
   }
 
+  // 3. Submit the composed frame to the panel backend.
   _dengine->show();
-
-  if (_use_db){
-    std::lock_guard<std::mutex> lock(_dbuff_mtx);
-    // restore buffer content
-    _dengine->flipBuffer();
-  }
 };
 
 void LEDDisplay::canvasProtect(bool v){
-  if (_dengine){
-    std::lock_guard<std::mutex> lock(_dbuff_mtx);
-    _dengine->doubleBuffer(v);
-    _use_db = v;
-  }
+  // The effect working canvas and output canvas are always separate now, so
+  // the legacy copy/flip double-buffer hack is not needed. Keep this method
+  // as a no-op for existing callers (effect switch / stop).
+  (void)v;
+  _use_db = false;
 }
 
 void LEDDisplay::attachOverlay( overlay_cb_t f){

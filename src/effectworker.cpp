@@ -998,8 +998,9 @@ void EffectWorker::_runnerHndlr(){
     if (worker->run()){
       // release mutex
       lock.unlock();
-      // effect has rendered a data in buffer, need to call the engine draw it
-      display.show();
+      // Effect rendered a new frame into its own canvas; publish a snapshot
+      // for the fixed-rate display compositor (overlays are composed there).
+      display.publishEffectFrame();
 
     // fps counter in debug mode
 #if defined(LAMP_DEBUG_LEVEL) && LAMP_DEBUG_LEVEL>2
@@ -1023,13 +1024,15 @@ void EffectWorker::_runnerHndlr(){
 
 void EffectWorker::start(){
   _status = true;
+  display.setEffectActive(true);
   if (_runnerTask_h) return;    // we are already running
   _spawn(getCurrentEffectNumber());      // spawn an instance of effect and run the task
 }
 
 void EffectWorker::stop(){
   _status = false;                  // task will self destruct on next iteration
-  display.canvasProtect(false);     // force clear persistent flag for frambuffer (if any)
+  display.setEffectActive(false);   // stop compositor output first
+  display.canvasProtect(false);     // legacy no-op, kept for compatibility
   // Clear the panel synchronously as well: if the runner task is between
   // frames or already gone, powering the lamp off must blank the screen
   // immediately instead of leaving the last frame frozen.
