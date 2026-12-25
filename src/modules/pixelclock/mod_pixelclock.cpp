@@ -170,8 +170,7 @@ void PixelClockModule::generate_cfg(JsonVariant cfg) const {
 void PixelClockModule::_draw(LedFB_GFX* gfx) {
     if (!gfx) return;
 
-    std::unique_lock<std::mutex> lock(_mtx, std::defer_lock);
-    if (!lock.try_lock()) return;
+    std::lock_guard<std::mutex> lock(_mtx);
 
     if (_reset_requested) {
         _reset_requested = false;

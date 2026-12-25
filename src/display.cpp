@@ -635,7 +635,8 @@ void LEDDisplay::_compositorLoop(){
   TickType_t last = xTaskGetTickCount();
   const TickType_t period = pdMS_TO_TICKS(20);   // 50 Hz output cadence
   for (;;){
-    vTaskDelayUntil(&last, period);
+    if (xTaskDelayUntil(&last, period) != pdTRUE)
+      vTaskDelay(1);                 // never busy-loop: keep IDLE/WDT alive
     if (_comp_active) show();
   }
 }
@@ -684,12 +685,17 @@ void LEDDisplay::show(){
   }
 
   // 2. Draw all overlays on top of a fresh copy of the effect frame.
+  // Take a snapshot of the overlay list under the stack lock and call the
+  // callbacks without holding it. Module callbacks use blocking locks on their
+  // own mutexes, so a frame is never skipped due to module update contention
+  // (and no lock-order inversion with attach/detach is possible).
+  std::vector<overlay_cb_t> callbacks;
   {
     std::lock_guard<std::mutex> slock(_stack_mtx);
-    // stack is kept sorted by layer (ascending) in attachOverlay()
-    for (auto &s : _stack)
-      if (s.callback) s.callback(_gfx.get());
+    callbacks.assign(_stack.begin(), _stack.end());
   }
+  for (auto &s : callbacks)
+    if (s.callback) s.callback(_gfx.get());
 
   // 3. Submit the composed frame to the panel backend.
   _dengine->show();

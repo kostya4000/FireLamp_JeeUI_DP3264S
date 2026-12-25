@@ -979,8 +979,9 @@ void EffectWorker::_runnerHndlr(){
 
   for (;;){
     if ( xTaskDelayUntil( &xLastWakeTime, pdMS_TO_TICKS(interframe_delay_ms) ) != pdTRUE ) {
-    // if task has not been delayed, than we can't keep up with desired frame rate, let's give other tasks time to run anyway
-      taskYIELD();
+    // If the frame took longer than the period, delay at least one tick so
+    // IDLE/TASK_WDT is not starved by a continuous busy loop.
+      vTaskDelay(1);
     }
 
     if (!worker || !_status){

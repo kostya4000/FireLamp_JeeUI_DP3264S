@@ -122,8 +122,7 @@ void ClockModule::load_cfg(JsonVariantConst cfg){
   switch (clk.mixer){
     case ovrmixer_t::alphablend :
       clk.cb.callback = [&](LedFB_GFX *gfx){
-        std::unique_lock<std::mutex> lock(mtx, std::defer_lock);
-        if (!lock.try_lock()) return;
+        std::lock_guard<std::mutex> lock(mtx);
         gfx->drawBitmap_alphablend( clk.x, clk.y, _textmask_clk->getFramebuffer(), clk.w, clk.h,
                                     LedFB_GFX::colorCRGB(clk.color_txt), clk.alpha_tx,
                                     LedFB_GFX::colorCRGB(clk.color_bg), clk.alpha_bg);
@@ -133,8 +132,7 @@ void ClockModule::load_cfg(JsonVariantConst cfg){
 
     case ovrmixer_t::color_scale :
       clk.cb.callback = [&](LedFB_GFX *gfx){
-        std::unique_lock<std::mutex> lock(mtx, std::defer_lock);
-        if (!lock.try_lock()) return;
+        std::lock_guard<std::mutex> lock(mtx);
         gfx->drawBitmap_scale_colors( clk.x, clk.y, _textmask_clk->getFramebuffer(), clk.w, clk.h,
                                       LedFB_GFX::colorCRGB(clk.color_txt), LedFB_GFX::colorCRGB(clk.color_bg));
       };
@@ -143,8 +141,7 @@ void ClockModule::load_cfg(JsonVariantConst cfg){
 
     default :
       clk.cb.callback = [&](LedFB_GFX *gfx){
-        std::unique_lock<std::mutex> lock(mtx, std::defer_lock);
-        if (!lock.try_lock()) return;
+        std::lock_guard<std::mutex> lock(mtx);
         gfx->drawBitmap_bgfade( clk.x, clk.y, _textmask_clk->getFramebuffer(), clk.w, clk.h,
                                       LedFB_GFX::colorCRGB(clk.color_txt), clk.alpha_tx);
       };
@@ -176,8 +173,7 @@ void ClockModule::load_cfg(JsonVariantConst cfg){
     _textmask_date->setUTF8Print(true);   // кириллица в дате (многобайтовый UTF-8)
 
     date.cb.callback = [&](LedFB_GFX *gfx){
-      std::unique_lock<std::mutex> lock(mtx, std::defer_lock);
-      if (!lock.try_lock()) return;
+      std::lock_guard<std::mutex> lock(mtx);
       if (!_textmask_date) return;
       int shift = (int)date.baseline_shift_y;
       int oy = date.y + (shift < 0 ? shift : 0);

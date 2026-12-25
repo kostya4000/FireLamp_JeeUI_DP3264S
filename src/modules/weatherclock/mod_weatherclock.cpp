@@ -92,8 +92,7 @@ void WeatherClockModule::generate_cfg(JsonVariant cfg) const {
 void WeatherClockModule::_draw(LedFB_GFX* gfx) {
     if (!gfx) return;
 
-    std::unique_lock<std::mutex> lock(_mtx, std::defer_lock);
-    if (!lock.try_lock()) return;
+    std::lock_guard<std::mutex> lock(_mtx);
 
     time_t now = time(nullptr);
     ntpSynced = (now >= 1700000000);

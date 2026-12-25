@@ -1,5 +1,18 @@
 # Change Log
 
+## 4.2.68
+ - Overlay callbacks no longer skip frames on lock contention. `display.show()`
+   snapshots the overlay stack under its mutex and invokes callbacks without
+   holding the stack lock; clock, date, PixelClock, WeatherClock, Calendar and
+   TextQ callbacks now take their module lock blocking instead of `try_lock`.
+   This removes periodic one-frame clock/overlay dropouts (and any resulting
+   panel blink) while a clock module is updating its mask.
+ - Scheduler hardening: effect worker and the 50 Hz compositor now do
+   `vTaskDelay(1)` when a frame overruns its period instead of relying on
+   `taskYIELD()` / immediate re-loop. Prevents IDLE task starvation and
+   TASK_WDT resets on heavy frame loads (which show up as periodic panel
+   blackouts/reboots, especially with clock overlays + effects).
+
 ## 4.2.67
  - Display composition rewritten: the effect working canvas is now always
    separate from the output canvas. Effects draw only into their own frame

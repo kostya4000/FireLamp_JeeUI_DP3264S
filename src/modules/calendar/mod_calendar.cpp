@@ -1225,8 +1225,7 @@ void CalendarModule::_poll(){
 
 void CalendarModule::_draw(LedFB_GFX* gfx){
     if (!gfx) return;
-    std::unique_lock<std::mutex> lock(_mtx, std::defer_lock);
-    if (!lock.try_lock()) return;
+    std::lock_guard<std::mutex> lock(_mtx);
 
     time_t now_t = time(nullptr);
     struct tm t;

@@ -211,9 +211,7 @@ void TextQScroller::render(LedFB_GFX *gfx){
   if (load_next && !load_next_msg()) return;
 
   // if canvas can't be locked, skip this run
-  std::unique_lock<std::mutex> lock(mtx, std::defer_lock);
-  if (!lock.try_lock())
-    return;
+  std::lock_guard<std::mutex> lock(mtx);
 
   // Compute the position for the next panel refresh frame, not for the
   // (faster, ~50 Hz) effect callback.  This keeps scrolling aligned to the
@@ -344,9 +342,7 @@ void TextQStatic::render(LedFB_GFX *gfx){
   }
 
   // if canvas can't be locked, skip this run
-  std::unique_lock<std::mutex> lock(mtx, std::defer_lock);
-  if (!lock.try_lock())
-    return;
+  std::lock_guard<std::mutex> lock(mtx);
 
   // draw to text overlay
   gfx->drawBitmap_bgfade(bitmapcfg.x, bitmapcfg.y, textmask->getFramebuffer(), bitmapcfg.w, bitmapcfg.h, bitmapcfg.color, bitmapcfg.alpha_bg );
