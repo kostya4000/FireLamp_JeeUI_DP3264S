@@ -68,6 +68,7 @@ struct WeatherConfig {
   uint32_t cityId{0};
   float lat{0.0f}, lon{0.0f};
   String city;
+  int profile{-1};       // profile index in /weather.json, -1 = last_profile
   bool updated{false};   // fetch learned coordinates/city name from OWM
 
   bool hasOwm() const { return apikey.length() && cityId; }

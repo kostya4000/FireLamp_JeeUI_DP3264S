@@ -42,6 +42,7 @@ static volatile bool fetchKick = false;
 static volatile bool weatherScreenActive = false;
 static volatile unsigned long waitFromMs = 0;
 static volatile unsigned long waitMs = 0;
+static std::mutex weatherCfgMutex;
 
 // Weather service profile loaded from /weather.json.
 static bool _cfgLoaded = false;
@@ -50,6 +51,7 @@ static String _apiKey;
 static String _city;
 static uint32_t _cityId = 0;
 static float _lat = 0.0f, _lon = 0.0f;
+static int _profile = -1;
 
 static void copyStr(char* dst, size_t n, const char* src) {
   if (!dst || !n) return;
@@ -296,6 +298,7 @@ static bool httpGetJson(const String& url, JsonDocument& doc, JsonDocument* filt
 }
 
 bool weatherLoadConfig(WeatherConfig& cfg) {
+  std::lock_guard<std::mutex> lock(weatherCfgMutex);
   cfg = WeatherConfig();
   JsonDocument doc;
   DeserializationError err = embuifs::deserializeFile(doc, "/weather.json");
@@ -303,7 +306,7 @@ bool weatherLoadConfig(WeatherConfig& cfg) {
 
   JsonArray profiles = doc[T_profiles].as<JsonArray>();
   int idx = doc[T_last_profile] | 0;
-  auto takeCfg = [&](JsonVariantConst c) -> bool {
+  auto takeCfg = [&](JsonVariantConst c, int prof) -> bool {
     if (c.isNull()) return false;
     const char* key = c[T_apikey] | "";
     uint32_t cid = c[T_cityid] | 0u;
@@ -317,16 +320,17 @@ bool weatherLoadConfig(WeatherConfig& cfg) {
     cfg.city = city ? city : "";
     cfg.lat = lat;
     cfg.lon = lon;
+    cfg.profile = prof;
     cfg.updated = false;
     return true;
   };
 
   bool ok = false;
   if (profiles && idx >= 0 && idx < (int)profiles.size())
-    ok = takeCfg(profiles[idx][T_cfg]);
+    ok = takeCfg(profiles[idx][T_cfg], idx);
   if (!ok && profiles) {
-    for (JsonVariant p : profiles) {
-      if (takeCfg(p[T_cfg])) { ok = true; break; }
+    for (size_t i = 0; i < profiles.size(); ++i) {
+      if (takeCfg(profiles[i][T_cfg], (int)i)) { ok = true; break; }
     }
   }
   return ok;
@@ -334,12 +338,11 @@ bool weatherLoadConfig(WeatherConfig& cfg) {
 
 void weatherPersistConfig(const WeatherConfig& cfg) {
   if (!cfg.city.length() && !cfg.hasCoords()) return;
-  static std::mutex persistMtx;
-  std::lock_guard<std::mutex> lock(persistMtx);
+  std::lock_guard<std::mutex> lock(weatherCfgMutex);
   JsonDocument doc;
   if (embuifs::deserializeFile(doc, "/weather.json")) return;
   JsonArray profiles = doc[T_profiles].as<JsonArray>();
-  int idx = doc[T_last_profile] | 0;
+  int idx = cfg.profile >= 0 ? cfg.profile : (doc[T_last_profile] | 0);
   if (!profiles || idx < 0 || idx >= (int)profiles.size()) return;
   JsonObject p = profiles[idx].as<JsonObject>();
   if (p.isNull()) {
@@ -686,10 +689,10 @@ static bool fetchOpenMeteo(WeatherData& d, WeatherConfig& cfg) {
 
 static bool fetchWttr(WeatherData& d, WeatherConfig& cfg) {
   String loc;
-  if (cfg.city.length())
-    loc = urlEncode(cfg.city);
-  else if (cfg.hasCoords())
+  if (cfg.hasCoords())
     loc = String(cfg.lat, 4) + "," + String(cfg.lon, 4);
+  else if (cfg.city.length())
+    loc = urlEncode(cfg.city);
   else
     return false;
 
@@ -862,6 +865,7 @@ static void loadApiConfig() {
   _cityId = c.cityId;
   _lat = c.lat;
   _lon = c.lon;
+  _profile = c.profile;
   _cfgLoaded = true;
 }
 
@@ -892,6 +896,10 @@ WeatherIconKind weatherIconFromCode(int code) {
 }
 
 static bool fetchWeather() {
+  // Re-read /weather.json on every fetch: the weather service may have
+  // auto-saved OpenWeatherMap coordinates/city while this module was already
+  // active, and fallback providers need those even if _cfgLoaded was true.
+  loadApiConfig();
   if (!_apiOk) return false;
   WeatherConfig cfg;
   cfg.apikey = _apiKey;
@@ -899,6 +907,7 @@ static bool fetchWeather() {
   cfg.city = _city;
   cfg.lat = _lat;
   cfg.lon = _lon;
+  cfg.profile = _profile;
 
   WeatherData fresh;
   bool ok = weatherFetch(fresh, cfg);
@@ -908,6 +917,7 @@ static bool fetchWeather() {
     _city = cfg.city;
     _lat = cfg.lat;
     _lon = cfg.lon;
+    _profile = cfg.profile;
     weatherPersistConfig(cfg);
   }
   if (!ok) return false;
@@ -942,6 +952,7 @@ void weatherLoop() {
   }
   if (!_cfgLoaded) loadApiConfig();
   if (now - waitFromMs < waitMs) return;
+  if (!_apiOk) loadApiConfig();   // pick up config saved while idle
   if (!weatherConfigured() || !weatherOnScreen() || WiFi.status() != WL_CONNECTED) {
     waitFromMs = now;
     waitMs = WEATHER_IDLE_POLL_MS;

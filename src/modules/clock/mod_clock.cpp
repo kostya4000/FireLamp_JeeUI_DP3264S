@@ -49,8 +49,8 @@ ClockModule::ClockModule() : GenericModuleProfiles(T_clock) {
   ESP_ERROR_CHECK(esp_event_handler_instance_register_with(evt::get_hndlr(), LAMP_STATE_EVENTS, ESP_EVENT_ANY_ID, ClockModule::_event_hndlr, this, &_hdlr_lmp_state_evt));
   clk.cb.id = (size_t)&clk;   // make unique id for clock overlay
   date.cb.id = (size_t)&date; // make unique id for date overlay
-  // 2 Hz tick: seconds, minute change and the blinking HH:MM colon.
-  set( TASK_SECOND / 2, TASK_FOREVER, [this](){ moduleRunner(); } );
+  // 1 Hz tick: seconds, minute change and the blinking HH:MM colon.
+  set( TASK_SECOND, TASK_FOREVER, [this](){ moduleRunner(); } );
   ts.addTask(*this);
 }
 
@@ -245,7 +245,7 @@ void ClockModule::moduleRunner(){
 
   static int _last_sec = -1;
   static int _last_colon = -1;
-  int colon_on = ((millis() / 500U) & 1U) == 0 ? 1 : 0;
+  int colon_on = ((millis() / 1000U) & 1U) == 0 ? 1 : 0;
 
   std::time_t now;
   std::time(&now);
@@ -254,7 +254,7 @@ void ClockModule::moduleRunner(){
   // force redraw on a date shift, i.e. ntp adjustment, etc
   if (last_date && (now > last_date ? now - last_date : last_date - now) > 60) redraw = true;
 
-  // HH:MM colon blinks at 1 Hz; seconds change every second.
+  // HH:MM colon changes once per second (2 s full cycle); seconds change every second.
   if (redraw || tm->tm_sec != _last_sec || colon_on != _last_colon)
     _print_clock(tm);
 
@@ -289,7 +289,7 @@ void ClockModule::_print_clock(std::tm *tm){
   // Blink only the hours:minutes separator. To keep digit positions stable
   // when the colon is hidden, advance the cursor over the colon glyph
   // without drawing it instead of omitting the character.
-  if (((millis() / 500U) & 1U) == 0){
+  if (((millis() / 1000U) & 1U) == 0){
     _textmask_clk->print(":");
   } else {
     _textmask_clk->setTextColor(0);

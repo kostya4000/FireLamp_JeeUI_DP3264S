@@ -126,6 +126,7 @@ void ModWeatherSource::_getOpenWeather(){
   wc.city = _weathercfg.city;
   wc.lat = _weathercfg.lat;
   wc.lon = _weathercfg.lon;
+  wc.profile = (int)getCurrentProfileNum();
 
   WeatherData wx;
   bool ok = weatherFetch(wx, wc);

@@ -1,5 +1,24 @@
 # Change Log
 
+## 4.2.72
+ - Clock overlay (`clock`): slowed the blinking hours:minutes colon by 2x —
+   now 1 second visible / 1 second hidden (2 s full cycle). Module tick is
+   back to 1 Hz; the minutes:seconds colon stays static.
+ - WeatherClock: fixed stale configuration cache. `fetchWeather()` now
+   re-reads `/weather.json` on every fetch, and `weatherLoop()` also reloads
+   it while idle/unconfigured. This makes auto-saved `city`/`lat`/`lon`
+   (learned by the weather service from OpenWeatherMap) immediately available
+   to an already-active WeatherClock module for the Open-Meteo and wttr.in
+   fallback chain.
+ - Shared weather config access is protected by a mutex, and
+   `weatherPersistConfig()` writes to the profile index that supplied the
+   credentials instead of always using `last_profile`.
+ - wttr.in fallback now prefers exact cached coordinates (`lat,lon`) over a
+   city name when they are available.
+ - Verified all shared provider parsers (OpenWeatherMap, Open-Meteo by
+   coordinates and geocoding, wttr.in) with mocked responses, including the
+   normalized forecast/hourly data consumed by WeatherClock.
+
 ## 4.2.71
  - Clock overlay (`clock`): the hours:minutes colon now blinks at 1 Hz; the
    minutes:seconds colon (when seconds are enabled) stays static. The clock
