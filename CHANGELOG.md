@@ -1,5 +1,17 @@
 # Change Log
 
+## 4.2.79
+ - Weather clock: degree dots moved to the right of the last digit's ink
+   (one-pixel gap) so they no longer merge with digits in any temperature
+   readout.
+ - Calendar Lunar Clock bottom row:
+   - labels «Восход», «Длина»/«Длина дня» and «Закат» centered across their
+     full cells;
+   - sunrise/sunset sun icons and times moved lower (sun center y=50,
+     horizon y=53, time y=47) so they do not overlap the centered labels;
+   - middle day-length icon shifted left and day-length value centered in
+     the middle cell.
+
 ## 4.2.78
  - Calendar: reverted the Tiny Simon font option and restored the built-in
    X11 5×8 (Cyrillic) text font (`text_font=0`) in the UI and renderer.

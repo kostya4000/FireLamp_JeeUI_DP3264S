@@ -263,7 +263,9 @@ static void drawWeatherIcon(int x, int y, WeatherIconKind kind, const IconScene&
 // Degree Celsius dot: small filled dot above the top-right of the last digit.
 static void drawDegDot(int rightX, int y, int size, uint16_t color) {
   int d = (size >= 3) ? 3 : (size == 2 ? 2 : 1);
-  int x = rightX - d - size;
+  // Place the dot to the right of the last digit's ink (not above its
+  // columns), leaving a one-pixel gap so it does not merge with the number.
+  int x = rightX - d + 1;
   int yy = y - d;
   if (yy < 0) yy = 0;
   pc_display.fillRect(x, yy, d, d, color);

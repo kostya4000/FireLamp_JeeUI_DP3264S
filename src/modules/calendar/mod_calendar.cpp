@@ -682,8 +682,8 @@ static void drawLunarTime(LedFB_GFX* g, Arduino_Canvas_Mono* mask, uint8_t font,
                           int xb, int w, int xp, int mins, uint16_t c){
     char tb[8];
     snprintf(tb, sizeof(tb), "%02d:%02d", mins / 60, mins % 60);
-    if (!drawBuiltinCentered(g, mask, font, tb, xb, w, 44, c))
-        drawTallTime(g, xp, 44, mins / 60, mins % 60, c);
+    if (!drawBuiltinCentered(g, mask, font, tb, xb, w, 47, c))
+        drawTallTime(g, xp, 47, mins / 60, mins % 60, c);
 }
 
 // ---------------------------------------------------------------------------
@@ -940,23 +940,25 @@ static void drawLunarScreen(LedFB_GFX* g, const struct tm& t, time_t now_t,
     gfxh::vline(g, 92, 36, 23, COL_SOFT);
 
     // ---- bottom left: sunrise ----
-    drawBigSun(g, 7, 46, COL_YELLOW);
-    gfxh::hline(g, 2, 49, 11, COL_YELLOW);
-    if (!drawBuiltinCentered(g, mask, font, "Восход", 11, 29, 36, COL_WHITE))
-        drawText(g, 15, 38, "Восход", COL_WHITE);
+    drawBigSun(g, 7, 50, COL_YELLOW);
+    gfxh::hline(g, 2, 53, 11, COL_YELLOW);
+    if (!drawBuiltinCentered(g, mask, font, "Восход", 0, 40, 36, COL_WHITE)){
+        int tw = textWidth("Восход");
+        drawText(g, (40 - tw) / 2, 38, "Восход", COL_WHITE);
+    }
     if (a.hasSun) drawLunarTime(g, mask, font, 14, 26, 16, a.sunrise, COL_WHITE);
 
     // ---- bottom middle: day length + sun + bar ----
-    drawBigSun(g, 48, 46, COL_YELLOW);
+    drawBigSun(g, 45, 46, COL_YELLOW);
     const char* lbl = bi ? "Длина" : "Длина дня";
-    if (!drawBuiltinCentered(g, mask, font, lbl, 55, 36, 36, COL_WHITE)){
+    if (!drawBuiltinCentered(g, mask, font, lbl, 41, 51, 36, COL_WHITE)){
         int lblw = textWidth(lbl);
-        drawText(g, 55 + (36 - lblw) / 2, 38, lbl, COL_WHITE);
+        drawText(g, 41 + (51 - lblw) / 2, 38, lbl, COL_WHITE);
     }
     char dl[16];
     snprintf(dl, sizeof(dl), "%dч %02dм", a.dayLen / 60, a.dayLen % 60);
-    if (!drawBuiltinCentered(g, mask, font, dl, 54, 38, 44, COL_YELLOW))
-        drawTextTall(g, 66 - textWidth(dl) / 2, 44, dl, COL_YELLOW);
+    if (!drawBuiltinCentered(g, mask, font, dl, 41, 51, 44, COL_YELLOW))
+        drawTextTall(g, 41 + (51 - textWidth(dl)) / 2, 44, dl, COL_YELLOW);
     // 24h day/night bar (x=42..89, 48 px), ticks at sunrise/sunset
     const int barX = 42, barW = 48, barY = 54;
     for (int i = 0; i < barW; ++i){
@@ -977,10 +979,12 @@ static void drawLunarScreen(LedFB_GFX* g, const struct tm& t, time_t now_t,
     }
 
     // ---- bottom right: sunset ----
-    drawBigSun(g, 98, 46, COL_ORANGE);
-    gfxh::hline(g, 93, 49, 11, COL_ORANGE);
-    if (!drawBuiltinCentered(g, mask, font, "Закат", 104, 24, 36, COL_WHITE))
-        drawText(g, 106, 38, "Закат", COL_WHITE);
+    drawBigSun(g, 98, 50, COL_ORANGE);
+    gfxh::hline(g, 93, 53, 11, COL_ORANGE);
+    if (!drawBuiltinCentered(g, mask, font, "Закат", 93, 35, 36, COL_WHITE)){
+        int tw = textWidth("Закат");
+        drawText(g, 93 + (35 - tw) / 2, 38, "Закат", COL_WHITE);
+    }
     if (a.hasSun) drawLunarTime(g, mask, font, 103, 25, 104, a.sunset, COL_WHITE);
 }
 
