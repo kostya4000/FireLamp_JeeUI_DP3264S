@@ -1,5 +1,12 @@
 # Change Log
 
+## 4.2.78
+ - Calendar: reverted the Tiny Simon font option and restored the built-in
+   X11 5×8 (Cyrillic) text font (`text_font=0`) in the UI and renderer.
+   Configs saved with the temporary Tiny Simon value `text_font=5` are mapped
+   back to 5×8 on load. Weather clock degree dots and Lunar Clock moon
+   animation from v4.2.77 are unchanged.
+
 ## 4.2.77
  - Weather clock: all temperature values (current big temperature, left
    current temp, min/max details, forecast rows/columns/tomorrow/day lines)

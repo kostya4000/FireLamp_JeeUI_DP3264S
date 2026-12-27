@@ -10,7 +10,7 @@
 #include "log.h"
 #include "gfx_helpers.hpp"
 #include "flipclock_draw.hpp"
-#include "fonts.h"
+#include "clib/u8g2.h"
 #include "date_format.hpp"
 #include "EmbUI.h"
 #include "embuifs.hpp"
@@ -260,19 +260,7 @@ static int utf8Len(const char* s){
     return n;
 }
 
-static bool hasNonAscii(const char* s){
-    for (const unsigned char* p = (const unsigned char*)s; *p; ++p)
-        if (*p >= 0x80) return true;
-    return false;
-}
-
-// Built-in font offered by the module: 5 = 3x7 Tiny Simon (Latin only).
-// Non-ASCII strings fall back to the native pixel 3x5 font (Cyrillic).
-static bool builtinCanRender(uint8_t fi, const char* s){
-    if (fi == 5) return !hasNonAscii(s);
-    return fi == 0;
-}
-
+// Built-in font offered by the module: 0 = X11 5x8 (Cyrillic).
 static void ensureTextMask(std::unique_ptr<Arduino_Canvas_Mono>& mask){
     if (mask) return;
     mask = std::make_unique<Arduino_Canvas_Mono>(TXT_MASK_W, TXT_MASK_H, nullptr);
@@ -289,11 +277,11 @@ static void ensureTextMask(std::unique_ptr<Arduino_Canvas_Mono>& mask){
 static bool renderBuiltinText(Arduino_Canvas_Mono* mask, uint8_t fi, const char* s,
                               int& inkX, int& inkW){
     inkX = 0; inkW = 0;
-    if (!mask || !s || fi >= fonts.size()) return false;
+    if (!mask || !s) return false;
     mask->fillScreen(0);
-    mask->setFont(fonts[fi]);
+    mask->setFont(u8g2_font_5x8_t_cyrillic);
     mask->setTextColor(0xFFFF);
-    mask->setCursor(0, fontBaselineY(fi, TXT_MASK_H));
+    mask->setCursor(0, TXT_MASK_H - 1);
     mask->print(s);
     const uint8_t* fb = mask->getFramebuffer();
     if (!fb) return false;
@@ -682,7 +670,7 @@ static void drawTallTime(LedFB_GFX* g, int x, int y, int hh, int mm, uint16_t c)
 static __attribute__((noinline)) bool drawBuiltinCentered(LedFB_GFX* g, Arduino_Canvas_Mono* mask, uint8_t fi,
                                 const char* s, int x0, int w, int y, uint16_t c,
                                 int clip0 = 0, int clip1 = 127){
-    if (!mask || fi == FONT_PIXEL || !builtinCanRender(fi, s)) return false;
+    if (!mask || fi == FONT_PIXEL) return false;
     int ix, iw;
     if (!renderBuiltinText(mask, fi, s, ix, iw)) return false;
     int x = x0 + (w - iw) / 2;
@@ -1060,8 +1048,8 @@ void CalendarModule::load_cfg(JsonVariantConst cfg){
         if (dy > 56) dy = 56;
         _date_pos_y = (int16_t)dy;
         int tf = cfg[T_cal_font] | (int)_text_font;
-        if (tf == 0) tf = 5;                 // legacy 5x8 option -> Tiny Simon
-        if (tf != FONT_PIXEL && tf != 5) tf = FONT_PIXEL;
+        if (tf == 5) tf = 0;                 // Tiny Simon option -> built-in 5x8
+        if (tf != FONT_PIXEL && tf != 0) tf = FONT_PIXEL;
         _text_font = (uint8_t)tf;
         int md = cfg[T_cal_mode] | (int)_mode;
         if (md < 0 || md > 1) md = 0;
@@ -1335,7 +1323,7 @@ void CalendarModule::_draw(LedFB_GFX* gfx){
              ru ? kMonRu[t.tm_mon] : kMonEn[t.tm_mon], year);
     int ttw = 0, ttx = 0;
     bool tdrew = false;
-    if (_text_font != FONT_PIXEL && _txt_mask && builtinCanRender(_text_font, title)){
+    if (_text_font != FONT_PIXEL && _txt_mask){
         int ix, iw;
         if (renderBuiltinText(_txt_mask.get(), _text_font, title, ix, iw)){
             ttw = iw;
@@ -1410,7 +1398,7 @@ void CalendarModule::_draw(LedFB_GFX* gfx){
     if (hol.length()){
         const char* txt = hol.c_str();
         bool drew = false;
-        if (_text_font != FONT_PIXEL && _txt_mask && builtinCanRender(_text_font, txt) &&
+        if (_text_font != FONT_PIXEL && _txt_mask &&
             utf8Len(txt) * 8 + 16 <= TXT_MASK_W){
             int ix, iw;
             if (renderBuiltinText(_txt_mask.get(), _text_font, txt, ix, iw)){
