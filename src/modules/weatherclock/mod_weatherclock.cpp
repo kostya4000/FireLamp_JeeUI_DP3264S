@@ -29,7 +29,7 @@ void WeatherClockModule::start() {
     _cb.id = (uint32_t)(uintptr_t)this;
     _cb.callback = [this](LedFB_GFX* gfx) { _draw(gfx); };
     _cb.layer = -1;   // full-screen weather layer: above equalizer, below overlays
-    display.setSoloOverlay(_cb.id);   // weather screen shows alone: no other layers/effect
+    _cb.solo = true;  // weather screen shows alone: no other layers/effect
     display.attachOverlay(_cb);
     _attached = true;
     weatherClockSetActive(true);
@@ -42,7 +42,6 @@ void WeatherClockModule::stop() {
     {
         std::lock_guard<std::mutex> lock(_mtx);
         display.detachOverlay(_cb.id);
-        display.setSoloOverlay(0);
         _attached = false;
     }
     weatherClockSetActive(false);

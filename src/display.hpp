@@ -67,6 +67,9 @@ struct overlay_cb_t {
     // Draw order: lower layers render first (bottom), higher on top.
     // Equalizer = -2, PixelClock styles = -1, foreground overlays = 0.
     int8_t layer{0};
+    // Solo overlays are full-screen screens (WeatherClock, Calendar): while
+    // attached, only the last attached solo overlay is rendered.
+    bool solo{false};
 };
 
 /**
@@ -129,8 +132,6 @@ class LEDDisplay {
     // Output compositor task (fixed-rate overlay compositing + panel submit)
     TaskHandle_t _comp_task = nullptr;
     volatile bool _comp_active = false;
-    // When non-zero, show() renders only the overlay with this id (solo screen).
-    volatile uint32_t _solo_overlay = 0;
 
     // Addresable led strip topology transformation object
     LedTiles tiles;
@@ -144,7 +145,7 @@ class LEDDisplay {
      * 
      */
     std::list< overlay_cb_t > _stack;
-    std::mutex _stack_mtx;
+    mutable std::mutex _stack_mtx;
     // double buff mutex
     std::mutex _dbuff_mtx;
 
@@ -213,8 +214,7 @@ public:
     // Enable/disable the fixed-rate output compositor (lamp/effect active).
     void setEffectActive(bool active);
 
-    // Render only the overlay with this id (0 = all overlays/effect normal).
-    void setSoloOverlay(uint32_t id) { _solo_overlay = id; }
+
 
     /**
      * @brief apply overlay to canvas

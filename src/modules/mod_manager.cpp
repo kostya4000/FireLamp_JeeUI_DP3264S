@@ -385,11 +385,11 @@ void ModuleManager::setHandlers(){
     this, &_hdlr_cmd_evt
   );
 
-  _weatherClockAutoLoad();
-  if (!_wcTask){
-    _wcTask = new Task(TASK_SECOND, TASK_FOREVER, [this](){ _weatherClockAutoTick(); });
-    ts.addTask(*_wcTask);
-    _wcTask->enable();
+  _autoShowLoad();
+  if (!_autoTask){
+    _autoTask = new Task(TASK_SECOND, TASK_FOREVER, [this](){ _autoShowTick(); });
+    ts.addTask(*_autoTask);
+    _autoTask->enable();
   }
 }
 
@@ -401,72 +401,84 @@ void ModuleManager::unsetHandlers(){
   embui.action.remove(A_set_modpresetname);
   embui.action.remove(A_set_modpresetclone);
 
-  if (_wcTask){
-    _wcTask->disable();
-    ts.deleteTask(*_wcTask);
-    delete _wcTask;
-    _wcTask = nullptr;
+  if (_autoTask){
+    _autoTask->disable();
+    ts.deleteTask(*_autoTask);
+    delete _autoTask;
+    _autoTask = nullptr;
   }
 
   esp_event_handler_instance_unregister_with(evt::get_hndlr(), LAMP_SET_EVENTS, ESP_EVENT_ANY_ID, _hdlr_cmd_evt);
   _hdlr_cmd_evt = nullptr;
 }
 
-void ModuleManager::_weatherClockAutoLoad(){
-  int interval = 3, duration = 0;
-  JsonDocument doc;
-  if (!embuifs::deserializeFile(doc, "/modules.json")){
-    JsonVariantConst c = doc[T_weatherclock];
-    if (!c.isNull()){
-      int iv = c["auto_interval"] | 3;
-      if (iv < 1) iv = 1;
-      if (iv > 5) iv = 5;
-      interval = iv;
-      int dv = c["auto_duration"] | 0;
-      if (dv < 0) dv = 0;
-      if (dv > 60) dv = 60;
-      duration = dv;
-    }
-  }
-  _wcIntervalMs = (uint32_t)interval * 60000UL;
-  _wcDurationMs = (uint32_t)duration * 1000UL;
-  if (_wcAutoShown && !_wcDurationMs && !getModuleStatus(T_weatherclock)){
-    GenericModule* p = _findModule(T_weatherclock);
-    if (p) p->stop();
-    _wcAutoShown = false;
-  }
-  _wcNextMs = millis() + _wcIntervalMs;
-  if (_wcAutoShown) _wcHideMs = millis() + _wcDurationMs;
+ModuleManager::AutoShowState* ModuleManager::_autoShowFind(const char* label){
+  if (!label) return nullptr;
+  for (auto &s : _autoShow)
+    if (strcmp(s.label, label) == 0) return &s;
+  return nullptr;
 }
 
-void ModuleManager::_weatherClockAutoTick(){
-  if (!_wcDurationMs) return;
-  unsigned long now = millis();
-  // Manually enabled (UI, OmniCron) — keep it on, do not auto-hide.
-  if (getModuleStatus(T_weatherclock)){
-    if (_wcAutoShown) _wcAutoShown = false;
-    _wcNextMs = now + _wcIntervalMs;
-    return;
-  }
-  if (_wcAutoShown){
-    if ((long)(now - _wcHideMs) >= 0){
-      GenericModule* p = _findModule(T_weatherclock);
+void ModuleManager::_autoShowLoad(){
+  JsonDocument doc;
+  bool have = !embuifs::deserializeFile(doc, "/modules.json");
+  for (auto &s : _autoShow){
+    int interval = 3, duration = 0;
+    if (have){
+      JsonVariantConst c = doc[s.label];
+      if (!c.isNull()){
+        int iv = c["auto_interval"] | 3;
+        if (iv < 1) iv = 1;
+        if (iv > 5) iv = 5;
+        interval = iv;
+        int dv = c["auto_duration"] | 0;
+        if (dv < 0) dv = 0;
+        if (dv > 60) dv = 60;
+        duration = dv;
+      }
+    }
+    s.intervalMs = (uint32_t)interval * 60000UL;
+    s.durationMs = (uint32_t)duration * 1000UL;
+    if (s.shown && !s.durationMs && !getModuleStatus(s.label)){
+      GenericModule* p = _findModule(s.label);
       if (p) p->stop();
-      _wcAutoShown = false;
-      _wcNextMs = now + _wcIntervalMs;
+      s.shown = false;
     }
-    return;
+    s.nextMs = millis() + s.intervalMs;
+    if (s.shown) s.hideMs = millis() + s.durationMs;
   }
-  if ((long)(now - _wcNextMs) >= 0){
-    GenericModule* p = _findModule(T_weatherclock);
-    if (!p){
-      _spawn(T_weatherclock, false);
-      p = _findModule(T_weatherclock);
+}
+
+void ModuleManager::_autoShowTick(){
+  unsigned long now = millis();
+  for (auto &s : _autoShow){
+    if (!s.durationMs) continue;
+    // Manually enabled (UI, OmniCron) — keep it on, do not auto-hide.
+    if (getModuleStatus(s.label)){
+      if (s.shown) s.shown = false;
+      s.nextMs = now + s.intervalMs;
+      continue;
     }
-    if (p){
-      p->start();
-      _wcAutoShown = true;
-      _wcHideMs = now + _wcDurationMs;
+    if (s.shown){
+      if ((long)(now - s.hideMs) >= 0){
+        GenericModule* p = _findModule(s.label);
+        if (p) p->stop();
+        s.shown = false;
+        s.nextMs = now + s.intervalMs;
+      }
+      continue;
+    }
+    if ((long)(now - s.nextMs) >= 0){
+      GenericModule* p = _findModule(s.label);
+      if (!p){
+        _spawn(s.label, false);
+        p = _findModule(s.label);
+      }
+      if (p){
+        p->start();
+        s.shown = true;
+        s.hideMs = now + s.durationMs;
+      }
     }
   }
 }
@@ -487,9 +499,9 @@ void ModuleManager::start(const char* label){
       (*j)->start();
       _modules.push_back(std::move(*j));
       _stopped.erase(j);
-      if (strcmp(label, T_weatherclock) == 0){
-        _wcAutoShown = false;
-        _wcNextMs = millis() + _wcIntervalMs;
+      if (AutoShowState* s = _autoShowFind(label)){
+        s->shown = false;
+        s->nextMs = millis() + s->intervalMs;
       }
       esp_err_t err;
       std::unique_ptr<nvs::NVSHandle> handle = nvs::open_nvs_handle(T_module, NVS_READWRITE, &err);
@@ -521,9 +533,9 @@ void ModuleManager::start(const char* label){
   } else {
     // start a specific module
     _spawn(label);
-    if (strcmp(label, T_weatherclock) == 0){
-      _wcAutoShown = false;
-      _wcNextMs = millis() + _wcIntervalMs;
+    if (AutoShowState* s = _autoShowFind(label)){
+      s->shown = false;
+      s->nextMs = millis() + s->intervalMs;
     }
   }
 }
@@ -539,20 +551,20 @@ void ModuleManager::stop(const char* label){
     (*i)->stop();
     _stopped.push_back(std::move(*i));
     _modules.erase(i);
-    if (strcmp(label, T_weatherclock) == 0){
-      _wcAutoShown = false;
-      _wcNextMs = millis() + _wcIntervalMs;
+    if (AutoShowState* s = _autoShowFind(label)){
+      s->shown = false;
+      s->nextMs = millis() + s->intervalMs;
     }
     // remove state flag from NVS
     std::unique_ptr<nvs::NVSHandle> handle = nvs::open_nvs_handle(T_module, NVS_READWRITE);
     handle->erase_item(label);
     return;
   }
-  if (strcmp(label, T_weatherclock) == 0 && _wcAutoShown){
+  if (AutoShowState* s = _autoShowFind(label); s && s->shown){
     auto j = std::find_if(_stopped.begin(), _stopped.end(), MatchLabel<module_pt>(label));
     if (j != _stopped.end()) (*j)->stop();
-    _wcAutoShown = false;
-    _wcNextMs = millis() + _wcIntervalMs;
+    s->shown = false;
+    s->nextMs = millis() + s->intervalMs;
   }
 }
 
@@ -599,7 +611,7 @@ void ModuleManager::setConfig(const char* label, JsonVariantConst cfg){
 
   // apply and save module's configuration
   p->setConfig(cfg);
-  if (strcmp(label, T_weatherclock) == 0) _weatherClockAutoLoad();
+  if (_autoShowFind(label)) _autoShowLoad();
 }
 
 void ModuleManager::_spawn(const char* label, bool activate){

@@ -1,5 +1,22 @@
 # Change Log
 
+## 4.2.76
+ - Calendar module (`calendar`, month calendar and Lunar Clock) now uses the
+   same solo-screen and periodic-popup behavior as WeatherClock:
+   - while active it is rendered alone (`overlay_cb_t.solo`), hiding all
+     other layers and the effect; on stop the previous layers return;
+   - `auto_interval` 1..5 minutes and `auto_duration` 0..60 seconds
+     (`0` = disabled) in the Calendar settings page;
+   - solo overlays are selected from the overlay stack (last attached solo
+     wins), so WeatherClock and Calendar can overlap cleanly and the previous
+     solo screen is restored when the top one stops.
+ - The periodic popup scheduler in ModuleManager is now generic for
+   WeatherClock and Calendar (single 1 Hz task, no NVS writes for temporary
+   popups).
+ - OmniCron calendar control remains: `show=calendar` (month), `show=lunar`
+   (Lunar Clock), or `calendar_mode=0/1` + `calendar=1`/`calendar=0`;
+   `calendar_mode` selects the mode without turning the module on.
+
 ## 4.2.75
  - WeatherClock (`weatherclock`) now renders solo: while it is active, the
    compositor suppresses all other overlay layers and the effect, so only the

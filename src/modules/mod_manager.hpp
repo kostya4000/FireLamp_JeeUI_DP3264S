@@ -406,15 +406,20 @@ private:
 
     esp_event_handler_instance_t _hdlr_cmd_evt = nullptr;
 
-    // Periodic Weather clock popup scheduler (reads /modules.json weatherclock cfg)
-    Task *_wcTask{nullptr};
-    uint32_t _wcIntervalMs{180000};
-    uint32_t _wcDurationMs{0};
-    unsigned long _wcNextMs{0};
-    unsigned long _wcHideMs{0};
-    bool _wcAutoShown{false};
-    void _weatherClockAutoLoad();
-    void _weatherClockAutoTick();
+    // Periodic solo-screen popup scheduler (Weather clock / Calendar / Lunar).
+    struct AutoShowState {
+        const char* label;
+        uint32_t intervalMs{180000};
+        uint32_t durationMs{0};
+        unsigned long nextMs{0};
+        unsigned long hideMs{0};
+        bool shown{false};
+    };
+    AutoShowState _autoShow[2]{{T_weatherclock}, {T_calendar}};
+    Task *_autoTask{nullptr};
+    void _autoShowLoad();
+    void _autoShowTick();
+    AutoShowState* _autoShowFind(const char* label);
 
     // command events handler
     void _cmdEventHandler(esp_event_base_t base, int32_t id, void* data);

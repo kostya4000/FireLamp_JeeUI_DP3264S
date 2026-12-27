@@ -26,6 +26,8 @@ static constexpr const char* T_cal_mode   = "mode";
 static constexpr const char* T_cal_lat    = "lat";
 static constexpr const char* T_cal_lon    = "lon";
 static constexpr const char* T_cal_scene  = "lunar_scene";
+static constexpr const char* T_cal_aint   = "auto_interval";
+static constexpr const char* T_cal_adur   = "auto_duration";
 
 static constexpr uint16_t COL_WHITE = 0xFFFF;
 static constexpr uint16_t COL_SOFT  = 0xADB9; // light blue-gray text/lines
@@ -974,6 +976,8 @@ static void drawLunarScreen(LedFB_GFX* g, const struct tm& t, time_t now_t,
 CalendarModule::CalendarModule() : GenericModule(T_calendar, true) {
     _cb.id = (uint32_t)(uintptr_t)this;
     _cb.callback = [this](LedFB_GFX* gfx){ _draw(gfx); };
+    _cb.layer = -1;
+    _cb.solo = true;   // full-screen calendar hides all other layers and the effect
     set(1000, TASK_FOREVER, [this](){ _poll(); });
     ts.addTask(*this);
 }
@@ -1047,6 +1051,14 @@ void CalendarModule::load_cfg(JsonVariantConst cfg){
         if (lo < -180.0f) lo = -180.0f;
         if (lo > 180.0f) lo = 180.0f;
         _lon = lo;
+        int ai = cfg[T_cal_aint] | (int)_auto_interval;
+        if (ai < 1) ai = 1;
+        if (ai > 5) ai = 5;
+        _auto_interval = (uint8_t)ai;
+        int ad = cfg[T_cal_adur] | (int)_auto_duration;
+        if (ad < 0) ad = 0;
+        if (ad > 60) ad = 60;
+        _auto_duration = (uint8_t)ad;
         if (old_auto != _holiday_auto && !_holiday_auto){
             _fetched_holiday = "";
             _fetched_day = -1;
@@ -1067,6 +1079,8 @@ void CalendarModule::generate_cfg(JsonVariant cfg) const{
     cfg[T_cal_scene] = _lunar_scene;
     cfg[T_cal_lat] = _lat;
     cfg[T_cal_lon] = _lon;
+    cfg[T_cal_aint] = _auto_interval;
+    cfg[T_cal_adur] = _auto_duration;
 }
 
 String CalendarModule::_fetch_holiday(const struct tm& t){
