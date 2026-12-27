@@ -733,8 +733,14 @@ void LEDDisplay::show(){
     std::lock_guard<std::mutex> slock(_stack_mtx);
     callbacks.assign(_stack.begin(), _stack.end());
   }
-  for (auto &s : callbacks)
-    if (s.callback) s.callback(_gfx.get());
+  const uint32_t solo = _solo_overlay;
+  if (solo) {
+    for (auto &s : callbacks)
+      if (s.id == solo && s.callback) { s.callback(_gfx.get()); break; }
+  } else {
+    for (auto &s : callbacks)
+      if (s.callback) s.callback(_gfx.get());
+  }
 
   // 3. Submit the composed frame to the panel backend.
   _dengine->show();
@@ -765,6 +771,7 @@ void LEDDisplay::attachOverlay( overlay_cb_t f){
 // Call only from an overlay callback (show() holds the stack lock) or while
 // no concurrent render is running.
 bool LEDDisplay::hasOverlayBelow(int8_t layer) const {
+  if (_solo_overlay) return false;
   for (const auto& s : _stack)
     if (s.layer < layer) return true;
   return false;

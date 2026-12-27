@@ -29,6 +29,7 @@ void WeatherClockModule::start() {
     _cb.id = (uint32_t)(uintptr_t)this;
     _cb.callback = [this](LedFB_GFX* gfx) { _draw(gfx); };
     _cb.layer = -1;   // full-screen weather layer: above equalizer, below overlays
+    display.setSoloOverlay(_cb.id);   // weather screen shows alone: no other layers/effect
     display.attachOverlay(_cb);
     _attached = true;
     weatherClockSetActive(true);
@@ -41,6 +42,7 @@ void WeatherClockModule::stop() {
     {
         std::lock_guard<std::mutex> lock(_mtx);
         display.detachOverlay(_cb.id);
+        display.setSoloOverlay(0);
         _attached = false;
     }
     weatherClockSetActive(false);
@@ -68,6 +70,15 @@ void WeatherClockModule::load_cfg(JsonVariantConst cfg) {
     if (wl < 0 || wl > WEATHER_LAYOUT_MAX) wl = 0;
     _weather_layout = (uint8_t)wl;
 
+    int ai = cfg["auto_interval"] | (int)_auto_interval;
+    if (ai < 1) ai = 1;
+    if (ai > 5) ai = 5;
+    _auto_interval = (uint8_t)ai;
+    int ad = cfg["auto_duration"] | (int)_auto_duration;
+    if (ad < 0) ad = 0;
+    if (ad > 60) ad = 60;
+    _auto_duration = (uint8_t)ad;
+
     settings.use24Hour = _use24h;
     settings.hideAmPm = _hide_ampm;
     settings.colonBlinkMode = _colon_blink;
@@ -87,6 +98,8 @@ void WeatherClockModule::generate_cfg(JsonVariant cfg) const {
     cfg["weather_enabled"] = _weather_enabled;
     cfg["weather_use_fahrenheit"] = _weather_use_fahrenheit;
     cfg["weather_layout"] = _weather_layout;
+    cfg["auto_interval"] = _auto_interval;
+    cfg["auto_duration"] = _auto_duration;
 }
 
 void WeatherClockModule::_draw(LedFB_GFX* gfx) {

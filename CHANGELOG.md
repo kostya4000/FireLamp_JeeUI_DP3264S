@@ -1,5 +1,25 @@
 # Change Log
 
+## 4.2.75
+ - WeatherClock (`weatherclock`) now renders solo: while it is active, the
+   compositor suppresses all other overlay layers and the effect, so only the
+   weather screen is visible. On stop the previous layers/effect are restored
+   without changing other modules' configuration or state.
+   - display.hpp/cpp: added `setSoloOverlay(id)`; `show()` calls only that
+     overlay callback and `hasOverlayBelow()` returns false so the weather
+     screen renders opaque full-screen.
+ - Added built-in periodic Weather clock popup settings in the module config:
+   `auto_interval` 1..5 minutes and `auto_duration` 0..60 seconds
+   (`0` disables the auto popup). A 1 Hz ModuleManager task temporarily starts
+   the WeatherClock module from its stopped state, hides all other layers via
+   solo mode, and stops it after the configured duration without NVS writes;
+   manual enable via UI/OmniCron keeps it on and is not auto-hidden.
+ - WeatherClock settings page: added "Периодический показ" with interval
+   (1-5 min) and duration (0-60 s) fields.
+ - OmniCron can also be used: `weatherclock=1` / `weatherclock=0` with two
+   crontab rules (e.g. `0 */3 * * * *` and `15 */3 * * * *`); `show=weatherclock`
+   remains available but stops other screen modules (existing behavior).
+
 ## 4.2.74
  - WeatherClock: fixed weather/forecast never becoming valid after the shared
    weather provider refactor (v4.2.71). `weatherFetch()` initialized

@@ -384,6 +384,13 @@ void ModuleManager::setHandlers(){
     [](void* self, esp_event_base_t base, int32_t id, void* data){ static_cast<ModuleManager*>(self)->_cmdEventHandler(base, id, data); },
     this, &_hdlr_cmd_evt
   );
+
+  _weatherClockAutoLoad();
+  if (!_wcTask){
+    _wcTask = new Task(TASK_SECOND, TASK_FOREVER, [this](){ _weatherClockAutoTick(); });
+    ts.addTask(*_wcTask);
+    _wcTask->enable();
+  }
 }
 
 void ModuleManager::unsetHandlers(){
@@ -394,9 +401,74 @@ void ModuleManager::unsetHandlers(){
   embui.action.remove(A_set_modpresetname);
   embui.action.remove(A_set_modpresetclone);
 
+  if (_wcTask){
+    _wcTask->disable();
+    ts.deleteTask(*_wcTask);
+    delete _wcTask;
+    _wcTask = nullptr;
+  }
 
   esp_event_handler_instance_unregister_with(evt::get_hndlr(), LAMP_SET_EVENTS, ESP_EVENT_ANY_ID, _hdlr_cmd_evt);
   _hdlr_cmd_evt = nullptr;
+}
+
+void ModuleManager::_weatherClockAutoLoad(){
+  int interval = 3, duration = 0;
+  JsonDocument doc;
+  if (!embuifs::deserializeFile(doc, "/modules.json")){
+    JsonVariantConst c = doc[T_weatherclock];
+    if (!c.isNull()){
+      int iv = c["auto_interval"] | 3;
+      if (iv < 1) iv = 1;
+      if (iv > 5) iv = 5;
+      interval = iv;
+      int dv = c["auto_duration"] | 0;
+      if (dv < 0) dv = 0;
+      if (dv > 60) dv = 60;
+      duration = dv;
+    }
+  }
+  _wcIntervalMs = (uint32_t)interval * 60000UL;
+  _wcDurationMs = (uint32_t)duration * 1000UL;
+  if (_wcAutoShown && !_wcDurationMs && !getModuleStatus(T_weatherclock)){
+    GenericModule* p = _findModule(T_weatherclock);
+    if (p) p->stop();
+    _wcAutoShown = false;
+  }
+  _wcNextMs = millis() + _wcIntervalMs;
+  if (_wcAutoShown) _wcHideMs = millis() + _wcDurationMs;
+}
+
+void ModuleManager::_weatherClockAutoTick(){
+  if (!_wcDurationMs) return;
+  unsigned long now = millis();
+  // Manually enabled (UI, OmniCron) — keep it on, do not auto-hide.
+  if (getModuleStatus(T_weatherclock)){
+    if (_wcAutoShown) _wcAutoShown = false;
+    _wcNextMs = now + _wcIntervalMs;
+    return;
+  }
+  if (_wcAutoShown){
+    if ((long)(now - _wcHideMs) >= 0){
+      GenericModule* p = _findModule(T_weatherclock);
+      if (p) p->stop();
+      _wcAutoShown = false;
+      _wcNextMs = now + _wcIntervalMs;
+    }
+    return;
+  }
+  if ((long)(now - _wcNextMs) >= 0){
+    GenericModule* p = _findModule(T_weatherclock);
+    if (!p){
+      _spawn(T_weatherclock, false);
+      p = _findModule(T_weatherclock);
+    }
+    if (p){
+      p->start();
+      _wcAutoShown = true;
+      _wcHideMs = now + _wcDurationMs;
+    }
+  }
 }
 
 
@@ -415,6 +487,10 @@ void ModuleManager::start(const char* label){
       (*j)->start();
       _modules.push_back(std::move(*j));
       _stopped.erase(j);
+      if (strcmp(label, T_weatherclock) == 0){
+        _wcAutoShown = false;
+        _wcNextMs = millis() + _wcIntervalMs;
+      }
       esp_err_t err;
       std::unique_ptr<nvs::NVSHandle> handle = nvs::open_nvs_handle(T_module, NVS_READWRITE, &err);
       if (err == ESP_OK) { uint32_t state = 1; handle->set_item(label, state); }
@@ -445,6 +521,10 @@ void ModuleManager::start(const char* label){
   } else {
     // start a specific module
     _spawn(label);
+    if (strcmp(label, T_weatherclock) == 0){
+      _wcAutoShown = false;
+      _wcNextMs = millis() + _wcIntervalMs;
+    }
   }
 }
 
@@ -459,9 +539,20 @@ void ModuleManager::stop(const char* label){
     (*i)->stop();
     _stopped.push_back(std::move(*i));
     _modules.erase(i);
+    if (strcmp(label, T_weatherclock) == 0){
+      _wcAutoShown = false;
+      _wcNextMs = millis() + _wcIntervalMs;
+    }
     // remove state flag from NVS
     std::unique_ptr<nvs::NVSHandle> handle = nvs::open_nvs_handle(T_module, NVS_READWRITE);
     handle->erase_item(label);
+    return;
+  }
+  if (strcmp(label, T_weatherclock) == 0 && _wcAutoShown){
+    auto j = std::find_if(_stopped.begin(), _stopped.end(), MatchLabel<module_pt>(label));
+    if (j != _stopped.end()) (*j)->stop();
+    _wcAutoShown = false;
+    _wcNextMs = millis() + _wcIntervalMs;
   }
 }
 
@@ -508,6 +599,7 @@ void ModuleManager::setConfig(const char* label, JsonVariantConst cfg){
 
   // apply and save module's configuration
   p->setConfig(cfg);
+  if (strcmp(label, T_weatherclock) == 0) _weatherClockAutoLoad();
 }
 
 void ModuleManager::_spawn(const char* label, bool activate){

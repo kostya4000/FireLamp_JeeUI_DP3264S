@@ -129,6 +129,8 @@ class LEDDisplay {
     // Output compositor task (fixed-rate overlay compositing + panel submit)
     TaskHandle_t _comp_task = nullptr;
     volatile bool _comp_active = false;
+    // When non-zero, show() renders only the overlay with this id (solo screen).
+    volatile uint32_t _solo_overlay = 0;
 
     // Addresable led strip topology transformation object
     LedTiles tiles;
@@ -210,6 +212,9 @@ public:
 
     // Enable/disable the fixed-rate output compositor (lamp/effect active).
     void setEffectActive(bool active);
+
+    // Render only the overlay with this id (0 = all overlays/effect normal).
+    void setSoloOverlay(uint32_t id) { _solo_overlay = id; }
 
     /**
      * @brief apply overlay to canvas
