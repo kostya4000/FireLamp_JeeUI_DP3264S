@@ -260,7 +260,16 @@ static void drawWeatherIcon(int x, int y, WeatherIconKind kind, const IconScene&
   if (s.windy) drawWindStreaks(x - 8, y - 4, s);
 }
 
-// Big temperature: size-2 digits plus a small degree circle and unit letter.
+// Degree Celsius dot: small filled dot above the top-right of the last digit.
+static void drawDegDot(int rightX, int y, int size, uint16_t color) {
+  int d = (size >= 3) ? 3 : (size == 2 ? 2 : 1);
+  int x = rightX - d - size;
+  int yy = y - d;
+  if (yy < 0) yy = 0;
+  pc_display.fillRect(x, yy, d, d, color);
+}
+
+// Big temperature: size-3 digits plus a degree dot above the last digit and unit letter.
 static void drawTemperature(int x, int y, float tempC) {
   float t = settings.weatherUseFahrenheit ? tempC * 9.0f / 5.0f + 32.0f : tempC;
   char buf[8];
@@ -272,9 +281,9 @@ static void drawTemperature(int x, int y, float tempC) {
   pc_display.print(buf);
 
   int endX = x + strlen(buf) * 18;
-  pc_display.drawCircle(endX + 2, y + 1, 2, SPRITE_COLOR(COL_WEATHER_TEMP));
+  drawDegDot(endX, y, 3, SPRITE_COLOR(COL_WEATHER_TEMP));
   pc_display.setTextSize(1);
-  pc_display.setCursor(endX + 7, y);
+  pc_display.setCursor(endX + 2, y);
   pc_display.print(settings.weatherUseFahrenheit ? "F" : "C");
   pc_display.setTextColor(DISPLAY_WHITE);
 }
@@ -289,6 +298,22 @@ static void printAt(int x, int y, const char* s, uint16_t color, int size = 1) {
   pc_display.setCursor(x, y);
   pc_display.print(s);
   pc_display.setTextColor(DISPLAY_WHITE);
+}
+
+static void printTempAt(int x, int y, const char* s, uint16_t color, int size = 1) {
+  printAt(x, y, s, color, size);
+  drawDegDot(x + (int)strlen(s) * 6 * size, y, size, color);
+}
+
+static void printTempRight(int rightX, int y, const char* s, uint16_t color, int size = 1) {
+  int x = rightX - (int)strlen(s) * 6 * size;
+  printTempAt(x, y, s, color, size);
+}
+
+static void printTempCentered(int x0, int w, int y, const char* s, uint16_t color, int size = 1) {
+  int sw = (int)strlen(s) * 6 * size;
+  int x = x0 + (w - sw) / 2;
+  printTempAt(x, y, s, color, size);
 }
 
 // Localized single-line labels: the 5x8 built-in font has no Cyrillic, so
@@ -423,15 +448,20 @@ static void drawForecastLeft(const WeatherData& wx, const IconScene& scene, bool
 
   drawWeatherIcon(2, 22, weatherIconFromCode(wx.weatherCode), scene);
   snprintf(buf, sizeof(buf), "%d", toUnit(wx.tempC));
-  int tw = strlen(buf) * 12;
-  if (tw <= 24) {
-    printAt(30, 26, buf, ink.temp, 2);
-    pc_display.drawCircle(30 + tw + 2, 27, 1, ink.temp);
-  } else {
-    printAt(26, 26, buf, ink.temp, 2);
-  }
-  snprintf(buf, sizeof(buf), "\x18%d \x19%d", toUnit(wx.tempMaxC), toUnit(wx.tempMinC));
-  printAt(4, 55, buf, SPRITE_COLOR(COL_WEATHER_DETAIL));
+  int len = (int)strlen(buf);
+  int tw = len * 12;
+  int tx = (tw <= 24) ? 30 : 26;
+  printTempAt(tx, 26, buf, ink.temp, 2);
+
+  char hiBuf[8], loBuf[8];
+  snprintf(hiBuf, sizeof(hiBuf), "%d", toUnit(wx.tempMaxC));
+  snprintf(loBuf, sizeof(loBuf), "%d", toUnit(wx.tempMinC));
+  snprintf(buf, sizeof(buf), "%s\x18 %s\x19", hiBuf, loBuf);
+  int sx = 4;
+  printAt(sx, 55, buf, SPRITE_COLOR(COL_WEATHER_DETAIL));
+  drawDegDot(sx + (int)strlen(hiBuf) * 6, 55, 1, SPRITE_COLOR(COL_WEATHER_DETAIL));
+  drawDegDot(sx + ((int)strlen(hiBuf) + 2 + (int)strlen(loBuf)) * 6, 55, 1,
+             SPRITE_COLOR(COL_WEATHER_DETAIL));
   pc_display.drawFastVLine(63, 2, 60, ink.line);
 }
 
@@ -448,9 +478,9 @@ static void drawForecastRows(const WeatherData& wx, const ForecastInk& ink) {
     printAt(67, y + 10, buf, ink.accent);
     drawMiniIcon(92, y + 2, d.weatherCode, i);
     snprintf(buf, sizeof(buf), "%d", toUnit(d.tempMaxC));
-    printAt(127 - strlen(buf) * 6, y + 1, buf, ink.temp);
+    printTempRight(127, y + 1, buf, ink.temp);
     snprintf(buf, sizeof(buf), "%d", toUnit(d.tempMinC));
-    printAt(127 - strlen(buf) * 6, y + 10, buf, ink.dim);
+    printTempRight(127, y + 10, buf, ink.dim);
   }
 }
 
@@ -467,9 +497,9 @@ static void drawForecastColumns(const WeatherData& wx, const ForecastInk& ink) {
     drawDayName(x + (21 - dayNameWidth(d.wday)) / 2, 2, d.wday, ink.dim);
     drawMiniIcon(x + 4, 13, d.weatherCode, i);
     snprintf(buf, sizeof(buf), "%d", toUnit(d.tempMaxC));
-    centred(30, buf, ink.temp);
+    printTempCentered(x, 21, 30, buf, ink.temp);
     snprintf(buf, sizeof(buf), "%d", toUnit(d.tempMinC));
-    centred(40, buf, ink.dim);
+    printTempCentered(x, 21, 40, buf, ink.dim);
     precipText(buf, sizeof(buf), d.precipChance, d.precipChance < 100);
     centred(54, buf, ink.accent);
   }
@@ -530,18 +560,14 @@ static void drawForecastTomorrow(const WeatherData& wx, const ForecastInk& ink) 
 
   snprintf(buf, sizeof(buf), "%d", toUnit(d.tempMaxC));
   int tw = strlen(buf) * 12;
-  if (tw <= 24) {
-    printAt(94, 14, buf, ink.temp, 2);
-    pc_display.drawCircle(94 + tw + 2, 15, 1, ink.temp);
-  } else {
-    printAt(127 - tw, 14, buf, ink.temp, 2);
-  }
+  int tx = (tw <= 24) ? 94 : (127 - tw);
+  printTempAt(tx, 14, buf, ink.temp, 2);
   char lo[8], pop[8];
   snprintf(lo, sizeof(lo), "%d", toUnit(d.tempMinC));
   precipText(pop, sizeof(pop), d.precipChance, true);
   if (94 + (int)strlen(lo) * 6 + 3 > 127 - (int)strlen(pop) * 6)
     precipText(pop, sizeof(pop), d.precipChance, false);
-  printAt(94, 32, lo, ink.dim);
+  printTempAt(94, 32, lo, ink.dim);
   printAt(127 - strlen(pop) * 6, 32, pop, ink.accent);
 
   pc_display.drawFastHLine(66, 43, 60, ink.line);
@@ -550,8 +576,14 @@ static void drawForecastTomorrow(const WeatherData& wx, const ForecastInk& ink) 
     if (n.wday < 0 || n.wday > 6) continue;
     int y = 46 + (i - 1) * 10;
     drawDayName(66, y, n.wday, ink.dim);
-    snprintf(buf, sizeof(buf), "%d/%d", toUnit(n.tempMaxC), toUnit(n.tempMinC));
-    printAt(127 - strlen(buf) * 6, y, buf, ink.temp);
+    char hbuf[8], lbuf[8];
+    snprintf(hbuf, sizeof(hbuf), "%d", toUnit(n.tempMaxC));
+    snprintf(lbuf, sizeof(lbuf), "%d", toUnit(n.tempMinC));
+    snprintf(buf, sizeof(buf), "%s/%s", hbuf, lbuf);
+    int x = 127 - (int)strlen(buf) * 6;
+    printAt(x, y, buf, ink.temp);
+    drawDegDot(x + (int)strlen(hbuf) * 6, y, 1, ink.temp);
+    drawDegDot(127, y, 1, ink.temp);
   }
 }
 
@@ -648,23 +680,29 @@ void displayClockWithWeather() {
       lo = lo * 9.0f / 5.0f + 32.0f;
       hi = hi * 9.0f / 5.0f + 32.0f;
     }
+    char hbuf[8], lbuf[8];
+    snprintf(hbuf, sizeof(hbuf), "%d", (int)roundf(hi));
+    snprintf(lbuf, sizeof(lbuf), "%d", (int)roundf(lo));
+    snprintf(line, sizeof(line), "%s\x18 %s\x19 %d%%", hbuf, lbuf, wx.humidity);
+    int w1 = (int)strlen(line) * 6;
     if (clockLangRu()) {
-      snprintf(line, sizeof(line), "%d\x18 %d\x19 %d%%", (int)roundf(hi),
-               (int)roundf(lo), wx.humidity);
       const char* suffix = " влажн.";
-      int w1 = (int)strlen(line) * 6;
       int w2 = localizedTextWidth(suffix);
       int x = (SCREEN_WIDTH - w1 - w2) / 2;
       if (x < 0) x = 0;
       pc_display.setCursor(x, WDETAIL_Y);
       pc_display.print(line);
+      drawDegDot(x + (int)strlen(hbuf) * 6, WDETAIL_Y, 1, detailColor);
+      drawDegDot(x + ((int)strlen(hbuf) + 2 + (int)strlen(lbuf)) * 6, WDETAIL_Y, 1, detailColor);
       drawLocalizedText(x + w1, WDETAIL_Y, suffix, detailColor);
     } else {
-      snprintf(line, sizeof(line), "%d\x18 %d\x19  %d%% RH", (int)roundf(hi),
-               (int)roundf(lo), wx.humidity);
-      int w = strlen(line) * 6;
-      pc_display.setCursor((SCREEN_WIDTH - w) / 2, WDETAIL_Y);
+      snprintf(line, sizeof(line), "%s\x18 %s\x19  %d%% RH", hbuf, lbuf, wx.humidity);
+      w1 = (int)strlen(line) * 6;
+      int x = (SCREEN_WIDTH - w1) / 2;
+      pc_display.setCursor(x, WDETAIL_Y);
       pc_display.print(line);
+      drawDegDot(x + (int)strlen(hbuf) * 6, WDETAIL_Y, 1, detailColor);
+      drawDegDot(x + ((int)strlen(hbuf) + 2 + (int)strlen(lbuf)) * 6, WDETAIL_Y, 1, detailColor);
     }
   } else {
     snprintf(line, sizeof(line), "\x18%s  \x19%s", wx.sunrise, wx.sunset);

@@ -1,5 +1,19 @@
 # Change Log
 
+## 4.2.77
+ - Weather clock: all temperature values (current big temperature, left
+   current temp, min/max details, forecast rows/columns/tomorrow/day lines)
+   now show a filled degree dot above the last digit as the Celsius degree
+   mark (the old hollow degree circle in the big temperature was replaced).
+ - Calendar text font: added **3×7 Tiny Simon (lat)** (`text_font=5`)
+   replacing the built-in 5×8 option in the UI; Cyrillic/non-ASCII strings
+   fall back to the native pixel 3×5 font. Legacy configs with `text_font=0`
+   are migrated to Tiny Simon.
+ - Lunar Clock: the large moon now has an animated wave/перелив on both the
+   illuminated and dark sides (moving diagonal highlight waves, direction
+   follows the phase side) while keeping the surface shade map; mini phase
+   icons remain static.
+
 ## 4.2.76
  - Calendar module (`calendar`, month calendar and Lunar Clock) now uses the
    same solo-screen and periodic-popup behavior as WeatherClock:

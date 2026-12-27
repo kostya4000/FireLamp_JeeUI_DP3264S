@@ -10,7 +10,7 @@
 #include "log.h"
 #include "gfx_helpers.hpp"
 #include "flipclock_draw.hpp"
-#include "clib/u8g2.h"
+#include "fonts.h"
 #include "date_format.hpp"
 #include "EmbUI.h"
 #include "embuifs.hpp"
@@ -266,8 +266,12 @@ static bool hasNonAscii(const char* s){
     return false;
 }
 
-// Built-in fonts offered by the module: 0 = 5x8 Cyrillic, 5 = 3x7 Tiny Simon
-// (Latin only). Anything else falls back to the native pixel font.
+// Built-in font offered by the module: 5 = 3x7 Tiny Simon (Latin only).
+// Non-ASCII strings fall back to the native pixel 3x5 font (Cyrillic).
+static bool builtinCanRender(uint8_t fi, const char* s){
+    if (fi == 5) return !hasNonAscii(s);
+    return fi == 0;
+}
 
 static void ensureTextMask(std::unique_ptr<Arduino_Canvas_Mono>& mask){
     if (mask) return;
@@ -285,11 +289,11 @@ static void ensureTextMask(std::unique_ptr<Arduino_Canvas_Mono>& mask){
 static bool renderBuiltinText(Arduino_Canvas_Mono* mask, uint8_t fi, const char* s,
                               int& inkX, int& inkW){
     inkX = 0; inkW = 0;
-    if (!mask || !s) return false;
+    if (!mask || !s || fi >= fonts.size()) return false;
     mask->fillScreen(0);
-    mask->setFont(u8g2_font_5x8_t_cyrillic);
+    mask->setFont(fonts[fi]);
     mask->setTextColor(0xFFFF);
-    mask->setCursor(0, TXT_MASK_H - 1);
+    mask->setCursor(0, fontBaselineY(fi, TXT_MASK_H));
     mask->print(s);
     const uint8_t* fb = mask->getFramebuffer();
     if (!fb) return false;
@@ -602,9 +606,16 @@ static const uint8_t MOON_SHADE[25][7] = {
     {0x00,0x00,0x00,0x03,0x00,0x00,0x00},
 };
 
+static uint16_t animLerp(uint16_t a, uint16_t b, float t);
+
 // Pixel moon: phase terminator as a half-ellipse, left or right illuminated.
+// For the big animated moon (nowms != 0) both the lit and dark sides get a
+// travelling wave/перелив; mini phase icons keep the static palette.
 static void drawMoonShape(LedFB_GFX* g, int cx, int cy, int r,
-                          bool leftLit, float k){
+                          bool leftLit, float k, uint32_t nowms = 0){
+    const bool anim = (r == 12 && nowms != 0);
+    const float tt = nowms * 0.001f;
+    const float dir = leftLit ? -1.0f : 1.0f;
     for (int dy = -r; dy <= r; ++dy){
         for (int dx = -r; dx <= r; ++dx){
             int d2 = dx * dx + dy * dy;
@@ -638,6 +649,22 @@ static void drawMoonShape(LedFB_GFX* g, int cx, int cy, int r,
             } else {
                 c = (level >= 2) ? COL_MOON_DARK2 : COL_MOON_DARK;
             }
+            if (anim){
+                // running diagonal wave with a slow secondary ripple
+                float s = sinf((dx * 0.58f + dy * 0.30f) * dir - tt * 4.6f
+                               + 0.55f * sinf(dy * 0.45f + tt * 1.7f));
+                if (lit){
+                    uint16_t hi = (level >= 2) ? COL_MOON_HI : COL_MOON_LIGHT;
+                    uint16_t lo = (level >= 2) ? COL_MOON_LIGHT : COL_MOON_MID;
+                    c = (s >= 0.0f) ? animLerp(c, hi, s * 0.55f)
+                                    : animLerp(c, lo, -s * 0.45f);
+                } else {
+                    uint16_t hi = (level >= 2) ? COL_MOON_MID : COL_MOON_DARK2;
+                    uint16_t lo = (level >= 2) ? COL_MOON_DARK2 : COL_MOON_DARK;
+                    c = (s >= 0.0f) ? animLerp(c, hi, s * 0.40f)
+                                    : animLerp(c, lo, -s * 0.45f);
+                }
+            }
             gfxh::px(g, cx + dx, cy + dy, c);
         }
     }
@@ -655,7 +682,7 @@ static void drawTallTime(LedFB_GFX* g, int x, int y, int hh, int mm, uint16_t c)
 static __attribute__((noinline)) bool drawBuiltinCentered(LedFB_GFX* g, Arduino_Canvas_Mono* mask, uint8_t fi,
                                 const char* s, int x0, int w, int y, uint16_t c,
                                 int clip0 = 0, int clip1 = 127){
-    if (!mask || fi == FONT_PIXEL) return false;
+    if (!mask || fi == FONT_PIXEL || !builtinCanRender(fi, s)) return false;
     int ix, iw;
     if (!renderBuiltinText(mask, fi, s, ix, iw)) return false;
     int x = x0 + (w - iw) / 2;
@@ -828,7 +855,7 @@ static void drawAnimSunScene(LedFB_GFX* g, bool sunset, uint32_t nowms){
 static void drawAnimMoonScene(LedFB_GFX* g, float phase, float illumF, uint32_t nowms){
     float t = nowms / 1000.0f;
     drawAnimStars(g, ANIM_X0, ANIM_Y0, t, 255, 60, 86);
-    drawMoonShape(g, 74, 17, 12, phase >= 0.5f, 2.0f * illumF - 1.0f);
+    drawMoonShape(g, 74, 17, 12, phase >= 0.5f, 2.0f * illumF - 1.0f, nowms);
     int span = 40;
     int c1 = 52 + (int)fmodf(nowms / 135.0f, (float)span);
     animCloudSmall(g, c1, 30, COL_ANIM_CLOUD_DARK, 60, 21, 86, 34);
@@ -861,12 +888,10 @@ static void drawLunarScreen(LedFB_GFX* g, const struct tm& t, time_t now_t,
 
     const char* wds = kWdShortRu[(t.tm_wday + 7) % 7];
     bool bi = (font != FONT_PIXEL && mask);
-    if (bi){
-        char fullB[32];
-        snprintf(fullB, sizeof(fullB), "%s %02d.%02d.%02d", wds,
-                 t.tm_mday, t.tm_mon + 1, (t.tm_year + 1900) % 100);
-        drawBuiltinCentered(g, mask, font, fullB, 0, 59, 23, COL_WHITE);
-    } else {
+    char fullB[32];
+    snprintf(fullB, sizeof(fullB), "%s %02d.%02d.%02d", wds,
+             t.tm_mday, t.tm_mon + 1, (t.tm_year + 1900) % 100);
+    if (!bi || !drawBuiltinCentered(g, mask, font, fullB, 0, 59, 23, COL_WHITE)){
         char pre[8], rest[28];
         snprintf(pre, sizeof(pre), "%s,", wds);
         snprintf(rest, sizeof(rest), "%d %s %d", t.tm_mday,
@@ -1035,7 +1060,8 @@ void CalendarModule::load_cfg(JsonVariantConst cfg){
         if (dy > 56) dy = 56;
         _date_pos_y = (int16_t)dy;
         int tf = cfg[T_cal_font] | (int)_text_font;
-        if (tf != FONT_PIXEL && tf != 0) tf = FONT_PIXEL;
+        if (tf == 0) tf = 5;                 // legacy 5x8 option -> Tiny Simon
+        if (tf != FONT_PIXEL && tf != 5) tf = FONT_PIXEL;
         _text_font = (uint8_t)tf;
         int md = cfg[T_cal_mode] | (int)_mode;
         if (md < 0 || md > 1) md = 0;
@@ -1308,15 +1334,18 @@ void CalendarModule::_draw(LedFB_GFX* gfx){
     snprintf(title, sizeof(title), "%s %d",
              ru ? kMonRu[t.tm_mon] : kMonEn[t.tm_mon], year);
     int ttw = 0, ttx = 0;
-    if (_text_font != FONT_PIXEL && _txt_mask){
+    bool tdrew = false;
+    if (_text_font != FONT_PIXEL && _txt_mask && builtinCanRender(_text_font, title)){
         int ix, iw;
         if (renderBuiltinText(_txt_mask.get(), _text_font, title, ix, iw)){
             ttw = iw;
             ttx = RIGHT_X + (RIGHT_W - iw) / 2;
             blitMonoRegion(gfx, _txt_mask->getFramebuffer(), ix, 0, iw, TXT_MASK_H,
                            ttx, 1, COL_WHITE, RIGHT_X, 127);
+            tdrew = true;
         }
-    } else {
+    }
+    if (!tdrew){
         ttw = textWidth(title);
         ttx = RIGHT_X + (RIGHT_W - ttw) / 2;
         drawText(gfx, ttx, 3, title, COL_WHITE);
@@ -1381,7 +1410,7 @@ void CalendarModule::_draw(LedFB_GFX* gfx){
     if (hol.length()){
         const char* txt = hol.c_str();
         bool drew = false;
-        if (_text_font != FONT_PIXEL && _txt_mask &&
+        if (_text_font != FONT_PIXEL && _txt_mask && builtinCanRender(_text_font, txt) &&
             utf8Len(txt) * 8 + 16 <= TXT_MASK_W){
             int ix, iw;
             if (renderBuiltinText(_txt_mask.get(), _text_font, txt, ix, iw)){
