@@ -177,7 +177,7 @@ void drawClock(LedFB_GFX* g, const ClockLayout& L, const ClockState& st,
 
     const int dots = (L.n > 4) ? 2 : 1;
     const int ds = L.dot;
-    if (!blink_colon || ((now_ms / 500U) & 1U) == 0){
+    if (!blink_colon || ((now_ms / 1000U) & 1U) == 0){
         for (int i = 0; i < dots; ++i){
             const int cx = L.colonX[i] + off_x - ds / 2;
             const int y1 = y + L.ch * 3 / 8;

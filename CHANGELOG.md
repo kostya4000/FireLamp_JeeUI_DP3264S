@@ -1,5 +1,11 @@
 # Change Log
 
+## 4.2.73
+ - Flip Clock module and standalone `flipclock` effect: colon blink slowed by
+   2x (matches the clock overlay) — 1 s visible / 1 s hidden (2 s full cycle),
+   using the shared `flipdraw::drawClock()` renderer. Calendar blink is
+   unchanged.
+
 ## 4.2.72
  - Clock overlay (`clock`): slowed the blinking hours:minutes colon by 2x —
    now 1 second visible / 1 second hidden (2 s full cycle). Module tick is
