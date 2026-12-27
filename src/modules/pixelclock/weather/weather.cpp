@@ -850,6 +850,7 @@ bool weatherFetch(WeatherData& out, WeatherConfig& cfg) {
     if (!ok && cfg.hasFallback()) ok = fetchWttr(out, cfg);
   }
   if (!ok) return false;
+  out.valid = true;
   time_t nowT = time(nullptr);
   finalizeWeather(out, nowT);
   LOGI(T_Main, printf, "Weather source: %s\n",

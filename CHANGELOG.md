@@ -1,5 +1,15 @@
 # Change Log
 
+## 4.2.74
+ - WeatherClock: fixed weather/forecast never becoming valid after the shared
+   weather provider refactor (v4.2.71). `weatherFetch()` initialized
+   `WeatherData` with `memset(..., 0)` and never set `out.valid = true`, so
+   the Weather clock style kept showing "Fetching weather..." / "Weather not
+   set up" instead of current conditions and forecast layouts. Now a
+   successful provider fetch sets `valid = true`, restoring current weather,
+   daily forecast rows/columns/tomorrow and 12-hour graph exactly as in
+   v4.2.68.
+
 ## 4.2.73
  - Flip Clock module and standalone `flipclock` effect: colon blink slowed by
    2x (matches the clock overlay) — 1 s visible / 1 s hidden (2 s full cycle),
