@@ -64,25 +64,20 @@ static uint8_t moonPhaseGlyph(time_t t){
   return phase_glyphs[idx];
 }
 
-static uint8_t weatherGlyphForOwm(int id, bool night, time_t t){
+static uint8_t weatherGlyphForWmo(int code, bool night, time_t t){
   // Glyph numbers verified against u8g2_font_unifont_t_weather:
   // 0x34/0x35 cloud (partly/overcast), 0x36 cloud+snowflakes, 0x37 drizzle,
   // 0x38 rain, 0x3A thunderstorm, 0x3B wind/fog, 0x3C tornado.
-  // 0x39 is NOT snow: it is the single lightning/hail glyph, which made
-  // winter snow show a storm icon.
-  if (id >= 200 && id < 300) return 0x3A;      // thunderstorm
-  if (id >= 300 && id < 400) return 0x37;      // drizzle
-  if (id >= 500 && id < 600) return 0x38;      // rain
-  if (id >= 600 && id < 700) return 0x36;      // snow (cloud + snowflakes)
-  if (id >= 700 && id < 800) {
-    if (id == 781) return 0x3C;                // tornado
-    return 0x3B;                               // fog / haze / wind
-  }
-  if (id == 800) {
+  if (code >= 95) return 0x3A;                  // thunderstorm
+  if (code >= 51 && code <= 57) return 0x37;    // drizzle
+  if ((code >= 61 && code <= 67) || (code >= 80 && code <= 82)) return 0x38; // rain
+  if ((code >= 71 && code <= 77) || code == 85 || code == 86) return 0x36;  // snow
+  if (code == 45 || code == 48) return 0x3B;    // fog / haze
+  if (code == 0) {
     if (night) return moonPhaseGlyph(t);
     return 0x2E;                               // clear sun
   }
-  if (id == 801 || id == 802) {
+  if (code == 1 || code == 2) {
     if (night) return moonPhaseGlyph(t);
     return 0x34;                               // sun behind cloud
   }
@@ -103,14 +98,14 @@ ModWeatherSource::~ModWeatherSource(){
 }
 
 void ModWeatherSource::_getOpenWeather(){
-  //LOGD(T_weather, println, "check OpenWeather");
-  // no API key, city - no weather updates
-  if (!_weathercfg.apikey.length() || !_weathercfg.city_id) {
-    LOGW(T_weather, println, "no OpenWeather API key set, disabling updates");
+  bool has_owm = _weathercfg.apikey.length() && _weathercfg.city_id;
+  bool has_loc = _weathercfg.city.length() || _weathercfg.lat != 0.0f || _weathercfg.lon != 0.0f;
+  if (!has_owm && !has_loc) {
+    LOGW(T_weather, println, "no weather credentials or fallback location set, disabling updates");
     disable();
     return;
   }
-  
+
   // no WiFi connection - skip update
   if (!WiFi.isConnected()){
     LOGW(T_weather, println, "no WiFi conn");
@@ -123,33 +118,33 @@ void ModWeatherSource::_getOpenWeather(){
     return;
   }
 
-  // http://api.openweathermap.org/data/2.5/weather?id=1850147&units=metric&lang=ru&APPID=your_API_KEY>
-  String url;
-  url.reserve(128);
-  url += "http://api.openweathermap.org/data/2.5/weather?units=metric&lang=ru&id=";
-  url += _weathercfg.city_id;
-  url += "&APPID=";
-  url += _weathercfg.apikey.c_str();
-
   LOGD(T_weather, printf, "update t: %lu\n", getInterval()/1000);
 
-  //  TextMessage m1("Обновление погоды");
-  //  static_cast<ModTextDisplay*>(scroller)->updateMSG(std::move(m1), _scroller_id);
+  WeatherConfig wc;
+  wc.apikey = _weathercfg.apikey;
+  wc.cityId = _weathercfg.city_id;
+  wc.city = _weathercfg.city;
+  wc.lat = _weathercfg.lat;
+  wc.lon = _weathercfg.lon;
 
-  HTTPClient http;
-  http.begin(url.c_str());
-  LOGV(T_weather, printf, "fetch: %s\n", url.c_str());
-  int code = http.GET();
-  if (code != HTTP_CODE_OK) {
-    std::string m("Weather HTTP code:");
-    m += std::to_string(code);
-    LOGE(T_txtscroll, println, m.c_str());
+  WeatherData wx;
+  bool ok = weatherFetch(wx, wc);
 
-    // report error
+  // Remember coordinates/city learned from OpenWeatherMap (or geocoding) even
+  // if the forecast request failed, so retries use the already known place.
+  if (wc.updated) {
+    _weathercfg.lat = wc.lat;
+    _weathercfg.lon = wc.lon;
+    _weathercfg.city = wc.city;
+    weatherPersistConfig(wc);
+  }
+
+  if (!ok) {
+    std::string m("Погода: сервис недоступен");
+    LOGE(T_weather, println, m.c_str());
     TextMessage msg(std::move(m), 1, 0, 0, _msg_id);
     static_cast<ModTextDisplay*>(scroller)->updateMSG(std::move(msg), _scroller_id);
 
-    // some HTTP error
     if (_weathercfg.retry){
       setInterval(getInterval() + DEF_WEATHER_RETRY);
     } else {
@@ -159,34 +154,21 @@ void ModWeatherSource::_getOpenWeather(){
     return;
   }
 
-  JsonDocument doc;
-  if ( deserializeJson(doc, *http.getStreamPtr()) != DeserializationError::Ok ){
-    LOGI(T_weather, println, "Ошибка разбора JSON ответа");
-    LOGD(T_weather, println, http.getString().c_str());
-   return;
-  }
-  http.end();
-
   std::string pogoda;
-  pogoda.reserve(128);
-  pogoda += doc[T_name].as<const char*>();
+  pogoda.reserve(160);
+  pogoda += wx.location[0] ? wx.location : "Погода";
   pogoda += ": сейчас ";
-  pogoda += doc[T_weather][0][T_description].as<const char*>();
-  pogoda += ", ";
-
-// Температура
-  pogoda += "Температура: ";
-  int t = int(doc[P_main]["temp"].as<float>() + 0.5);
+  pogoda += wx.description[0] ? wx.description : "...";
+  pogoda += ", Температура: ";
+  int t = (int)lroundf(wx.tempC);
   if (t > 0)
     pogoda += "+";
   pogoda += std::to_string(t);
 
-// Влажность
   pogoda += "°C, Влажность: ";
-  pogoda += std::to_string(doc[P_main]["humidity"].as<int>());
-// Ветер
+  pogoda += std::to_string(wx.humidity);
   pogoda += "%, Ветер: ";
-  int deg = doc["wind"]["deg"];
+  int deg = wx.windDeg;
   if( deg >22 && deg <=68 ) pogoda += "Северо-Восточный ";
   else if( deg >68 && deg <=112 ) pogoda += "Восточный ";
   else if( deg >112 && deg <=158 ) pogoda += "Юго-Восточный ";
@@ -195,45 +177,41 @@ void ModWeatherSource::_getOpenWeather(){
   else if( deg >248 && deg <=292 ) pogoda += "Западный ";
   else if( deg >292 && deg <=338 ) pogoda += "Северо-Западный ";
   else pogoda += "Северный ";
-  int wind = int(doc["wind"][T_speed].as<float>() + 0.5);
+  int wind = (int)lroundf(wx.windKmh / 3.6f);
   pogoda += std::to_string(wind);
   pogoda += " м/с";
 
-  // sunrise/sunset
   if (_show_sunrise){
-    // здесь баг - значения рассвета/заката передаются в UTC, если погода запрошена для локации не совпадающей
-    // с текущей временной зоной, значения будут неверные. Нужно высчитывать смещение временной зоны переданной вместе с данными 
-    pogoda += ", Восход: ";
-    time_t sun = doc["sys"]["sunrise"].as<uint32_t>();
-    pogoda += std::to_string(localtime(&sun)->tm_hour);
-    pogoda += ":";
-    if (localtime(&sun)->tm_min < 10)
-      pogoda += static_cast<char>(0x30);  // '0'
-    pogoda += std::to_string(localtime(&sun)->tm_min);
-
-    pogoda += ", Закат: ";
-    sun = doc["sys"]["sunset"].as<uint32_t>();
-    pogoda += std::to_string(localtime(&sun)->tm_hour);
-    pogoda += ":";
-    if (localtime(&sun)->tm_min < 10)
-      pogoda += static_cast<char>(0x30);  // '0'
-    pogoda += std::to_string(localtime(&sun)->tm_min);
+    if (wx.sunrise[0] != '-') {
+      pogoda += ", Восход: ";
+      pogoda += wx.sunrise;
+    }
+    if (wx.sunset[0] != '-') {
+      pogoda += ", Закат: ";
+      pogoda += wx.sunset;
+    }
   }
 
   LOGI(T_weather, println, pogoda.c_str());
 
-  // update message
   TextMessage m2(std::move(pogoda), _repeat_cnt, _repeat_interval, 0, _msg_id);
   static_cast<ModTextDisplay*>(scroller)->updateMSG(std::move(m2), _scroller_id);
 
-  // Forecast icon (16x16 Unifont weather/moon glyph): nearest forecast slot
-  // to now + 12h, or to local tomorrow noon when _icon_mode == 1.
+  // Forecast icon (16x16 Unifont weather/moon glyph): +12h slot or tomorrow noon.
   if (_show_icon){
     time_t now_t = time(nullptr);
     bool time_ok = now_t >= 1700000000;
-    time_t target = 0;
-    if (time_ok){
-      if (_icon_mode == 1){
+    time_t chosen_time = time_ok ? now_t + 12 * 3600 : now_t;
+    int chosen_code = wx.hourCode[WEATHER_FORECAST_HOURS];
+    bool chosen_night = wx.hourDay[WEATHER_FORECAST_HOURS] == 0;
+
+    if (_icon_mode == 1){
+      if (wx.days[0].wday >= 0)
+        chosen_code = wx.days[0].weatherCode;
+      else
+        chosen_code = wx.weatherCode;
+      chosen_night = false;
+      if (time_ok) {
         struct tm tmr;
         localtime_r(&now_t, &tmr);
         tmr.tm_mday += 1;
@@ -241,67 +219,13 @@ void ModWeatherSource::_getOpenWeather(){
         tmr.tm_min = 0;
         tmr.tm_sec = 0;
         tmr.tm_isdst = -1;
-        target = mktime(&tmr);
-        if (target <= now_t)
-          target = now_t + 24 * 3600;
-      } else {
-        target = now_t + 12 * 3600;
+        chosen_time = mktime(&tmr);
+        if (chosen_time <= now_t)
+          chosen_time = now_t + 12 * 3600;
       }
     }
-    int chosen_id = doc["weather"][0]["id"] | 800;
-    bool chosen_night = false;
-    time_t chosen_time = time_ok ? target : now_t;
-    bool have_fc = false;
 
-    String furl;
-    furl.reserve(128);
-    furl += "http://api.openweathermap.org/data/2.5/forecast?units=metric&lang=ru&id=";
-    furl += _weathercfg.city_id;
-    furl += "&APPID=";
-    furl += _weathercfg.apikey.c_str();
-
-    HTTPClient fhttp;
-    fhttp.setTimeout(8000);
-    if (fhttp.begin(furl)){
-      int fcode = fhttp.GET();
-      if (fcode == HTTP_CODE_OK){
-        JsonDocument filt;
-        JsonObject fl = filt.to<JsonObject>();
-        fl["list"][0]["dt"] = true;
-        fl["list"][0]["weather"][0]["id"] = true;
-        fl["list"][0]["sys"]["pod"] = true;
-        JsonDocument fdoc;
-        if (deserializeJson(fdoc, *fhttp.getStreamPtr(), DeserializationOption::Filter(filt)) == DeserializationError::Ok){
-          long long best = 0;
-          for (JsonObject e : fdoc["list"].as<JsonArray>()){
-            time_t dt = (time_t)(e["dt"] | 0LL);
-            int owm = e["weather"][0]["id"] | 800;
-            const char* pod = e["sys"]["pod"] | "d";
-            long long d = (long long)dt - (long long)target;
-            if (d < 0) d = -d;
-            if (!have_fc || d < best){
-              best = d;
-              chosen_id = owm;
-              chosen_night = (pod && *pod == 'n');
-              chosen_time = time_ok ? target : (dt ? dt : now_t);
-              have_fc = true;
-            }
-          }
-        }
-      }
-      fhttp.end();
-    }
-
-    if (!have_fc){
-      // Fallback: use current conditions and day/night from sunrise/sunset
-      chosen_id = doc["weather"][0]["id"] | 800;
-      time_t rise = (time_t)(doc["sys"]["sunrise"] | 0LL);
-      time_t set  = (time_t)(doc["sys"]["sunset"] | 0LL);
-      if (time_ok && rise > 0 && set > rise)
-        chosen_night = (now_t < rise || now_t >= set);
-    }
-
-    uint8_t glyph = weatherGlyphForOwm(chosen_id, chosen_night, chosen_time);
+    uint8_t glyph = weatherGlyphForWmo(chosen_code, chosen_night, chosen_time);
     TextMessage im;
     im.icon = glyph;
     im.msg = " ";
@@ -322,8 +246,11 @@ void ModWeatherSource::load_cfg(JsonVariantConst cfg){
 
   _weathercfg.city_id = cfg[T_cityid].as<unsigned>();
 
-  if (cfg[T_apikey].is<const char*>())
-    _weathercfg.apikey =  cfg[T_apikey].as<const char*>();
+  _weathercfg.apikey = cfg[T_apikey].is<const char*>() ? cfg[T_apikey].as<const char*>() : "";
+
+  _weathercfg.city = cfg["city"] | "";
+  _weathercfg.lat = cfg["lat"] | 0.0f;
+  _weathercfg.lon = cfg["lon"] | 0.0f;
 
   _weathercfg.refresh = (cfg[T_refresh] | 1) * 3600000;
 
@@ -356,6 +283,9 @@ void ModWeatherSource::generate_cfg(JsonVariant cfg) const {
   cfg[T_cityid] =  _weathercfg.city_id;
   if (_weathercfg.apikey.length())
     cfg[T_apikey] =  _weathercfg.apikey;
+  cfg["city"] = _weathercfg.city;
+  cfg["lat"] = _weathercfg.lat;
+  cfg["lon"] = _weathercfg.lon;
   cfg[T_refresh] = _weathercfg.refresh / 3600000;   // ms in hr
   cfg[T_destination] = _scroller_id;
 

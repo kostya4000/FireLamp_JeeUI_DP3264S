@@ -72,7 +72,7 @@ struct Clock {
     bool _started{false};       // module enabled via start()/stop()
     bool _lamp_on{true};        // lamp power state
     // last timestamp
-    std::time_t last_date;
+    std::time_t last_date{0};
     // flag that indicates screen needs a refresh
     bool redraw;
     // text mask buffer

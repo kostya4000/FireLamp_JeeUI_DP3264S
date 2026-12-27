@@ -1,10 +1,11 @@
 /*
- * AnimatedPixelClock - Weather Module (OpenWeatherMap)
+ * AnimatedPixelClock - Weather Module
  *
- * Fetches current conditions and the 5-day / 3-hour forecast from
- * openweathermap.org in a short-lived FreeRTOS task on core 0. API key and
- * city id are read from the FireLamp weather service module config
- * (/modules.json -> weather -> apikey / cityid).
+ * Fetches weather in a short-lived FreeRTOS task on core 0. Provider chain:
+ * OpenWeatherMap (when API key + city id are configured) -> Open-Meteo ->
+ * wttr.in. Location fallback fields (lat/lon/city) can be entered in WebUI or
+ * are learned automatically from a successful OpenWeatherMap response and
+ * stored back into /weather.json.
  *
  * Results are copied into `published` under a spinlock; the render loop takes
  * snapshots via getWeather().
@@ -15,8 +16,12 @@
 #include <ArduinoJson.h>
 #include <HTTPClient.h>
 #include <WiFi.h>
+#include <limits.h>
 #include <math.h>
+#include <mutex>
+#include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
 
 #include "../config/config.h"
@@ -28,7 +33,6 @@
 #define WEATHER_RETRY_INTERVAL_MS (60UL * 1000UL)
 #define WEATHER_IDLE_POLL_MS 5000UL
 #define WEATHER_TASK_STACK 12288
-#define WEATHER_MAX_FC 48
 
 static WeatherData published = {};
 static portMUX_TYPE weatherMux = portMUX_INITIALIZER_UNLOCKED;
@@ -39,42 +43,825 @@ static volatile bool weatherScreenActive = false;
 static volatile unsigned long waitFromMs = 0;
 static volatile unsigned long waitMs = 0;
 
-// OpenWeatherMap credentials from the "weather service" module config.
+// Weather service profile loaded from /weather.json.
 static bool _cfgLoaded = false;
 static bool _apiOk = false;
 static String _apiKey;
+static String _city;
 static uint32_t _cityId = 0;
+static float _lat = 0.0f, _lon = 0.0f;
 
-static void loadApiConfig() {
-  _apiKey = "";
-  _cityId = 0;
+static void copyStr(char* dst, size_t n, const char* src) {
+  if (!dst || !n) return;
+  snprintf(dst, n, "%s", src ? src : "");
+}
 
-  // OpenWeather credentials live in the weather service module profile file:
-  // /weather.json -> profiles[last_profile].cfg.{apikey,cityid}
-  JsonDocument doc;
-  DeserializationError err = embuifs::deserializeFile(doc, "/weather.json");
-  if (!err) {
-    auto takeCfg = [](JsonVariantConst c) -> bool {
-      if (c.isNull()) return false;
-      const char* key = c[T_apikey] | "";
-      uint32_t cid = c[T_cityid] | 0u;
-      if (!key || !*key || !cid) return false;
-      _apiKey = key;
-      _cityId = cid;
-      return true;
-    };
-    JsonArray profiles = doc[T_profiles].as<JsonArray>();
-    int idx = doc[T_last_profile] | 0;
-    bool ok = false;
-    if (profiles && idx >= 0 && idx < (int)profiles.size())
-      ok = takeCfg(profiles[idx][T_cfg]);
-    if (!ok) {
-      for (JsonVariant p : profiles) {
-        if (takeCfg(p[T_cfg])) { ok = true; break; }
-      }
+static float jnum(JsonVariantConst v) {
+  if (v.isNull()) return 0.0f;
+  if (v.is<const char*>()) {
+    const char* s = v.as<const char*>();
+    return s ? strtof(s, nullptr) : 0.0f;
+  }
+  return v.as<float>();
+}
+
+static int jint(JsonVariantConst v, int def = 0) {
+  if (v.isNull()) return def;
+  if (v.is<const char*>()) {
+    const char* s = v.as<const char*>();
+    return s ? atoi(s) : def;
+  }
+  return v.as<int>();
+}
+
+static String urlEncode(const String& in) {
+  static const char hex[] = "0123456789ABCDEF";
+  String out;
+  out.reserve(in.length() * 3);
+  for (size_t i = 0; i < in.length(); ++i) {
+    uint8_t c = (uint8_t)in[i];
+    if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+        (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~') {
+      out += (char)c;
+    } else if (c == ' ') {
+      out += '+';
+    } else {
+      out += '%';
+      out += hex[c >> 4];
+      out += hex[c & 15];
     }
   }
-  _apiOk = _apiKey.length() > 0 && _cityId > 0;
+  return out;
+}
+
+static void fmtLocalTime(time_t t, char out[6]) {
+  if (t <= 0) {
+    strcpy(out, "--:--");
+    return;
+  }
+  struct tm tm;
+  localtime_r(&t, &tm);
+  snprintf(out, 6, "%02d:%02d", tm.tm_hour, tm.tm_min);
+}
+
+static int parseHm(const char* s) {
+  if (!s || strlen(s) < 5 || s[2] != ':') return -1;
+  int h = (s[0] - '0') * 10 + (s[1] - '0');
+  int m = (s[3] - '0') * 10 + (s[4] - '0');
+  if (h < 0 || h > 23 || m < 0 || m > 59) return -1;
+  return h * 60 + m;
+}
+
+static bool isNightAt(int minutes, int rise, int set) {
+  if (rise < 0 || set < 0 || rise == set) return false;
+  if (rise < set) return minutes < rise || minutes >= set;
+  return minutes < rise && minutes >= set;
+}
+
+static void hmFromIso(const char* s, char out[6]) {
+  if (s && strlen(s) >= 16 && s[10] == 'T') {
+    memcpy(out, s + 11, 5);
+    out[5] = 0;
+  } else {
+    strcpy(out, "--:--");
+  }
+}
+
+static time_t parseIsoLocal(const char* s) {
+  int y = 0, mo = 0, d = 0, h = 0, mi = 0;
+  if (!s || sscanf(s, "%d-%d-%dT%d:%d", &y, &mo, &d, &h, &mi) != 5) return 0;
+  struct tm t = {};
+  t.tm_year = y - 1900;
+  t.tm_mon = mo - 1;
+  t.tm_mday = d;
+  t.tm_hour = h;
+  t.tm_min = mi;
+  t.tm_isdst = -1;
+  time_t x = mktime(&t);
+  return x > 0 ? x : 0;
+}
+
+static bool parseYmd(const char* s, struct tm& t) {
+  int y = 0, mo = 0, d = 0;
+  if (!s || sscanf(s, "%d-%d-%d", &y, &mo, &d) != 3) return false;
+  memset(&t, 0, sizeof(t));
+  t.tm_year = y - 1900;
+  t.tm_mon = mo - 1;
+  t.tm_mday = d;
+  t.tm_hour = 12;
+  t.tm_isdst = -1;
+  time_t x = mktime(&t);
+  if (x <= 0) return false;
+  localtime_r(&x, &t);
+  return true;
+}
+
+static bool parseWttr12(const char* s, int& minutesOut, char out[6]) {
+  int h = 0, m = 0;
+  char ap[4] = {0};
+  minutesOut = -1;
+  strcpy(out, "--:--");
+  if (!s || sscanf(s, "%d:%d %3s", &h, &m, ap) != 3) return false;
+  bool pm = (ap[0] == 'P' || ap[0] == 'p');
+  if (h == 12) h = 0;
+  if (pm) h += 12;
+  if (h < 0 || h > 23 || m < 0 || m > 59) return false;
+  minutesOut = h * 60 + m;
+  snprintf(out, 6, "%02d:%02d", h, m);
+  return true;
+}
+
+static const char* wmoDescRu(int code) {
+  if (code == 0) return "ясно";
+  if (code <= 2) return "малооблачно";
+  if (code == 3) return "облачно";
+  if (code == 45 || code == 48) return "туман";
+  if (code >= 51 && code <= 57) return "морось";
+  if (code == 66 || code == 67) return "ледяной дождь";
+  if (code >= 61 && code <= 65) return "дождь";
+  if (code >= 80 && code <= 82) return "ливень";
+  if (code >= 71 && code <= 77) return "снег";
+  if (code == 85 || code == 86) return "снегопад";
+  if (code >= 95) return "гроза";
+  return "облачно";
+}
+
+// OpenWeatherMap condition id -> WMO weather code.
+static int owmToWmo(int id) {
+  if (id >= 200 && id < 300) return 95;             // thunderstorm
+  if (id >= 300 && id < 400) {                      // drizzle
+    if (id == 300 || id == 301) return 51;
+    if (id == 302 || id == 312 || id == 314 || id == 321) return 55;
+    return 53;
+  }
+  if (id >= 500 && id < 600) {                      // rain
+    if (id == 500) return 61;
+    if (id == 501) return 63;
+    if (id >= 502 && id <= 504) return 65;
+    if (id == 511) return 66;
+    if (id >= 520 && id <= 524) return id == 520 ? 80 : (id == 521 ? 81 : 82);
+    if (id == 531) return 80;
+    return 63;
+  }
+  if (id >= 600 && id < 700) {                      // snow
+    if (id == 600 || id == 601) return 71;
+    if (id == 602) return 75;
+    if (id == 611 || id == 612 || id == 613) return 66;
+    if (id >= 615 && id <= 617) return 73;
+    if (id == 620 || id == 621) return 73;
+    if (id == 622) return 75;
+    return 71;
+  }
+  if (id >= 700 && id < 800) {                      // atmosphere
+    if (id == 771 || id == 781) return 95;
+    return 45;
+  }
+  if (id == 800) return 0;
+  if (id == 801) return 1;
+  if (id == 802) return 2;
+  return 3;
+}
+
+// WorldWeatherOnline (wttr.in) weatherCode -> WMO weather code.
+static int wwoToWmo(int c) {
+  if (c == 113) return 0;
+  if (c == 116) return 1;
+  if (c == 119 || c == 122) return 3;
+  if (c == 143 || c == 248 || c == 260) return 45;
+  if (c == 200 || c == 386 || c == 389 || c == 392 || c == 395) return 95;
+  if (c == 185 || c == 263 || c == 266 || c == 281 || c == 284) return 53;
+  if (c == 293 || c == 296 || c == 176 || c == 353) return 61;
+  if (c == 299 || c == 302 || c == 356) return 63;
+  if (c == 305 || c == 308 || c == 359) return 65;
+  if (c == 311 || c == 314 || c == 317 || c == 320 || c == 350 ||
+      c == 362 || c == 365 || c == 374 || c == 377 || c == 182) return 66;
+  if (c == 227 || c == 230 || (c >= 323 && c <= 338) ||
+      c == 368 || c == 371 || c == 179) return 71;
+  return 3;
+}
+
+static void initWeatherData(WeatherData& d) {
+  memset(&d, 0, sizeof(d));
+  strcpy(d.sunrise, "--:--");
+  strcpy(d.sunset, "--:--");
+  d.hourStart = -1;
+  for (int i = 0; i < WEATHER_FORECAST_DAYS; ++i) {
+    d.days[i].wday = -1;
+    d.days[i].weatherCode = 3;
+    d.days[i].precipChance = -1;
+  }
+  for (int i = 0; i < WEATHER_FORECAST_HOURS; ++i) d.hourPrecip[i] = -1;
+  for (int i = 0; i < WEATHER_ICON_HOURS; ++i) d.hourCode[i] = -1;
+}
+
+// Fill hourly condition slots from current conditions when no hourly
+// forecast was available; also supplies day/night for the +12h icon.
+static void finalizeWeather(WeatherData& d, time_t nowT) {
+  if (!d.description[0]) copyStr(d.description, sizeof(d.description), wmoDescRu(d.weatherCode));
+  if (!d.location[0]) copyStr(d.location, sizeof(d.location), "Погода");
+  int rise = parseHm(d.sunrise), set = parseHm(d.sunset);
+  for (int i = 0; i < WEATHER_ICON_HOURS; ++i) {
+    if (d.hourCode[i] < 0) {
+      d.hourCode[i] = (int8_t)d.weatherCode;
+      struct tm tt;
+      time_t t = nowT + (time_t)i * 3600;
+      localtime_r(&t, &tt);
+      int minutes = tt.tm_hour * 60 + tt.tm_min;
+      d.hourDay[i] = isNightAt(minutes, rise, set) ? 0 : 1;
+    }
+  }
+}
+
+static bool httpGetJson(const String& url, JsonDocument& doc, JsonDocument* filter, int timeout) {
+  HTTPClient http;
+  http.setTimeout(timeout);
+  if (!http.begin(url)) return false;
+  int code = http.GET();
+  if (code != HTTP_CODE_OK) {
+    LOGW(T_Main, printf, "Weather HTTP %d\n", code);
+    http.end();
+    return false;
+  }
+  DeserializationError err;
+  if (filter)
+    err = deserializeJson(doc, *http.getStreamPtr(), DeserializationOption::Filter(*filter));
+  else
+    err = deserializeJson(doc, *http.getStreamPtr());
+  http.end();
+  if (err) {
+    LOGW(T_Main, printf, "Weather JSON error: %s\n", err.c_str());
+    return false;
+  }
+  return true;
+}
+
+bool weatherLoadConfig(WeatherConfig& cfg) {
+  cfg = WeatherConfig();
+  JsonDocument doc;
+  DeserializationError err = embuifs::deserializeFile(doc, "/weather.json");
+  if (err) return false;
+
+  JsonArray profiles = doc[T_profiles].as<JsonArray>();
+  int idx = doc[T_last_profile] | 0;
+  auto takeCfg = [&](JsonVariantConst c) -> bool {
+    if (c.isNull()) return false;
+    const char* key = c[T_apikey] | "";
+    uint32_t cid = c[T_cityid] | 0u;
+    const char* city = c["city"] | "";
+    float lat = c["lat"] | 0.0f;
+    float lon = c["lon"] | 0.0f;
+    if ((!key || !*key || !cid) && !(city && *city) && lat == 0.0f && lon == 0.0f)
+      return false;
+    cfg.apikey = key ? key : "";
+    cfg.cityId = cid;
+    cfg.city = city ? city : "";
+    cfg.lat = lat;
+    cfg.lon = lon;
+    cfg.updated = false;
+    return true;
+  };
+
+  bool ok = false;
+  if (profiles && idx >= 0 && idx < (int)profiles.size())
+    ok = takeCfg(profiles[idx][T_cfg]);
+  if (!ok && profiles) {
+    for (JsonVariant p : profiles) {
+      if (takeCfg(p[T_cfg])) { ok = true; break; }
+    }
+  }
+  return ok;
+}
+
+void weatherPersistConfig(const WeatherConfig& cfg) {
+  if (!cfg.city.length() && !cfg.hasCoords()) return;
+  static std::mutex persistMtx;
+  std::lock_guard<std::mutex> lock(persistMtx);
+  JsonDocument doc;
+  if (embuifs::deserializeFile(doc, "/weather.json")) return;
+  JsonArray profiles = doc[T_profiles].as<JsonArray>();
+  int idx = doc[T_last_profile] | 0;
+  if (!profiles || idx < 0 || idx >= (int)profiles.size()) return;
+  JsonObject p = profiles[idx].as<JsonObject>();
+  if (p.isNull()) {
+    profiles[idx].to<JsonObject>();
+    p = profiles[idx].as<JsonObject>();
+  }
+  JsonObject c = p[T_cfg].isNull() ? p[T_cfg].to<JsonObject>() : p[T_cfg].as<JsonObject>();
+  if (cfg.city.length()) c["city"] = cfg.city;
+  if (cfg.hasCoords()) {
+    c["lat"] = cfg.lat;
+    c["lon"] = cfg.lon;
+  }
+  embuifs::serialize2file(doc, "/weather.json");
+}
+
+// ---- OpenWeatherMap -------------------------------------------------------
+
+static bool fetchOwm(WeatherData& d, WeatherConfig& cfg) {
+  if (!cfg.hasOwm()) return false;
+
+  String base = String("http://api.openweathermap.org/data/2.5/");
+  String suffix = String("?units=metric&lang=ru&id=") + String((unsigned long)cfg.cityId) +
+                  "&APPID=" + cfg.apikey;
+
+  JsonDocument curFilter;
+  {
+    JsonObject f = curFilter.to<JsonObject>();
+    f["name"] = true;
+    f["weather"][0]["id"] = true;
+    f["weather"][0]["description"] = true;
+    f["main"]["temp"] = true;
+    f["main"]["humidity"] = true;
+    f["wind"]["speed"] = true;
+    f["wind"]["deg"] = true;
+    f["sys"]["sunrise"] = true;
+    f["sys"]["sunset"] = true;
+    f["coord"]["lat"] = true;
+    f["coord"]["lon"] = true;
+  }
+
+  JsonDocument cur;
+  if (!httpGetJson(base + "weather" + suffix, cur, &curFilter, 7000)) return false;
+  JsonObject c = cur.as<JsonObject>();
+  if (c["main"]["temp"].isNull()) return false;
+
+  int curOwm = jint(c["weather"][0]["id"], 800);
+  d.weatherCode = owmToWmo(curOwm);
+  d.tempC = jnum(c["main"]["temp"]);
+  d.tempMinC = d.tempC;
+  d.tempMaxC = d.tempC;
+  d.humidity = jint(c["main"]["humidity"]);
+  d.windKmh = jnum(c["wind"]["speed"]) * 3.6f;
+  d.windDeg = jint(c["wind"]["deg"]);
+  copyStr(d.location, sizeof(d.location), c["name"] | "");
+  copyStr(d.description, sizeof(d.description), c["weather"][0]["description"] | wmoDescRu(d.weatherCode));
+  fmtLocalTime((time_t)(c["sys"]["sunrise"] | 0LL), d.sunrise);
+  fmtLocalTime((time_t)(c["sys"]["sunset"] | 0LL), d.sunset);
+  d.provider = 0;
+
+  // Remember coordinates/name for fallback providers on the next failures.
+  if (!cfg.hasCoords() && !c["coord"]["lat"].isNull() && !c["coord"]["lon"].isNull()) {
+    cfg.lat = jnum(c["coord"]["lat"]);
+    cfg.lon = jnum(c["coord"]["lon"]);
+    cfg.updated = true;
+  }
+  if (cfg.city.isEmpty() && d.location[0]) {
+    cfg.city = d.location;
+    cfg.updated = true;
+  }
+
+  JsonDocument fcFilter;
+  {
+    JsonObject f = fcFilter.to<JsonObject>();
+    f["list"][0]["dt"] = true;
+    f["list"][0]["main"]["temp"] = true;
+    f["list"][0]["main"]["temp_min"] = true;
+    f["list"][0]["main"]["temp_max"] = true;
+    f["list"][0]["weather"][0]["id"] = true;
+    f["list"][0]["sys"]["pod"] = true;
+    f["list"][0]["pop"] = true;
+  }
+
+  JsonDocument fc;
+  if (httpGetJson(base + "forecast" + suffix, fc, &fcFilter, 7000)) {
+    JsonArray list = fc["list"].as<JsonArray>();
+    time_t nowT = time(nullptr);
+    struct tm nowTm;
+    localtime_r(&nowT, &nowTm);
+    time_t hour0 = nowT - nowTm.tm_sec - nowTm.tm_min * 60;
+
+    if (list.size()) {
+      // Aggregate today's min/max and the next three days.
+      float tminToday = d.tempMinC, tmaxToday = d.tempMaxC;
+      bool todayAny = false;
+      struct DayAcc {
+        int key;
+        int8_t wday;
+        float tmin, tmax;
+        int pop;
+        int code;
+        int middayDist;
+      } acc[WEATHER_FORECAST_DAYS];
+      int na = 0;
+
+      for (JsonObject e : list) {
+        time_t dt = (time_t)(e["dt"] | 0LL);
+        if (!dt) continue;
+        float t = jnum(e["main"]["temp"]);
+        float tmin = e["main"]["temp_min"].isNull() ? t : jnum(e["main"]["temp_min"]);
+        float tmax = e["main"]["temp_max"].isNull() ? t : jnum(e["main"]["temp_max"]);
+        int pop = e["pop"].isNull() ? -1 : (int)lroundf(jnum(e["pop"]) * 100.0f);
+        int code = owmToWmo(jint(e["weather"][0]["id"], 800));
+        struct tm et;
+        localtime_r(&dt, &et);
+        bool sameDay = et.tm_year == nowTm.tm_year && et.tm_yday == nowTm.tm_yday;
+        if (sameDay) {
+          if (!todayAny) { tminToday = tmin; tmaxToday = tmax; todayAny = true; }
+          else {
+            tminToday = min(tminToday, tmin);
+            tmaxToday = max(tmaxToday, tmax);
+          }
+          continue;
+        }
+        int key = et.tm_year * 400 + et.tm_yday;
+        int j = -1;
+        for (int k = 0; k < na; ++k)
+          if (acc[k].key == key) { j = k; break; }
+        int dist = abs(et.tm_hour - 12);
+        if (j < 0) {
+          if (na >= WEATHER_FORECAST_DAYS) continue;
+          j = na++;
+          acc[j].key = key;
+          acc[j].wday = (int8_t)et.tm_wday;
+          acc[j].tmin = tmin;
+          acc[j].tmax = tmax;
+          acc[j].pop = pop;
+          acc[j].code = code;
+          acc[j].middayDist = dist;
+        } else {
+          acc[j].tmin = min(acc[j].tmin, tmin);
+          acc[j].tmax = max(acc[j].tmax, tmax);
+          if (pop > acc[j].pop) acc[j].pop = pop;
+          if (dist < acc[j].middayDist) {
+            acc[j].middayDist = dist;
+            acc[j].code = code;
+          }
+        }
+      }
+      if (todayAny) {
+        d.tempMinC = tminToday;
+        d.tempMaxC = tmaxToday;
+      }
+      for (int k = 0; k < na && k < WEATHER_FORECAST_DAYS; ++k) {
+        d.days[k].wday = acc[k].wday;
+        d.days[k].weatherCode = acc[k].code;
+        d.days[k].tempMinC = acc[k].tmin;
+        d.days[k].tempMaxC = acc[k].tmax;
+        d.days[k].precipChance = acc[k].pop;
+      }
+
+      // Fill hourly slots for the next 12h (+12h slot) from 3-hour steps.
+      bool anyHour = false;
+      for (int i = 0; i < WEATHER_ICON_HOURS; ++i) {
+        time_t target = hour0 + (time_t)i * 3600;
+        long bestDiff = LONG_MAX;
+        time_t prevDt = 0, nextDt = 0;
+        float prevT = 0.0f, nextT = 0.0f, bestT = d.tempC;
+        bool havePrev = false, haveNext = false;
+        int bestCode = d.weatherCode, bestPop = -1;
+        bool bestNight = false;
+        for (JsonObject e : list) {
+          time_t dt = (time_t)(e["dt"] | 0LL);
+          if (!dt) continue;
+          float t = jnum(e["main"]["temp"]);
+          if (dt <= target && (!havePrev || dt > prevDt)) { prevDt = dt; prevT = t; havePrev = true; }
+          if (dt >= target && (!haveNext || dt < nextDt)) { nextDt = dt; nextT = t; haveNext = true; }
+          long long diff = (long long)dt - (long long)target;
+          if (diff < 0) diff = -diff;
+          if (diff < bestDiff) {
+            bestDiff = (long)diff;
+            bestT = t;
+            bestCode = owmToWmo(jint(e["weather"][0]["id"], 800));
+            bestPop = e["pop"].isNull() ? -1 : (int)lroundf(jnum(e["pop"]) * 100.0f);
+            const char* pod = e["sys"]["pod"] | "";
+            bestNight = pod && *pod == 'n';
+          }
+        }
+        if (bestDiff == LONG_MAX) break;
+        if (i < WEATHER_FORECAST_HOURS) {
+          float tv = bestT;
+          if (havePrev && haveNext && nextDt > prevDt) {
+            tv = prevT + (nextT - prevT) * ((float)(target - prevDt) / (float)(nextDt - prevDt));
+          } else if (havePrev && !haveNext) {
+            tv = prevT;
+          } else if (!havePrev && haveNext) {
+            tv = nextT;
+          }
+          d.hourTempC[i] = tv;
+          d.hourPrecip[i] = (int8_t)bestPop;
+        }
+        d.hourCode[i] = (int8_t)bestCode;
+        d.hourDay[i] = bestNight ? 0 : 1;
+        anyHour = true;
+      }
+      if (anyHour) d.hourStart = (int8_t)nowTm.tm_hour;
+    }
+  } else {
+    LOGW(T_Main, println, "Weather forecast fetch failed, using current only");
+  }
+  return true;
+}
+
+// ---- Open-Meteo -----------------------------------------------------------
+
+static bool fetchOpenMeteo(WeatherData& d, WeatherConfig& cfg) {
+  if (!cfg.hasCoords()) {
+    if (cfg.city.isEmpty()) return false;
+    String gurl = String("http://geocoding-api.open-meteo.com/v1/search?count=1&language=ru&format=json&name=") +
+                  urlEncode(cfg.city);
+    JsonDocument gdoc;
+    if (!httpGetJson(gurl, gdoc, nullptr, 7000)) return false;
+    JsonObject r = gdoc["results"][0];
+    if (r.isNull() || r["latitude"].isNull() || r["longitude"].isNull()) return false;
+    cfg.lat = jnum(r["latitude"]);
+    cfg.lon = jnum(r["longitude"]);
+    cfg.updated = true;
+  }
+
+  String url = String("http://api.open-meteo.com/v1/forecast?latitude=") + String(cfg.lat, 4) +
+               "&longitude=" + String(cfg.lon, 4) +
+               "&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m,wind_direction_10m,is_day"
+               "&hourly=temperature_2m,precipitation_probability,weather_code,is_day"
+               "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset"
+               "&timezone=auto&forecast_days=4";
+
+  JsonDocument filt;
+  {
+    JsonObject f = filt.to<JsonObject>();
+    f["current"]["temperature_2m"] = true;
+    f["current"]["relative_humidity_2m"] = true;
+    f["current"]["weather_code"] = true;
+    f["current"]["wind_speed_10m"] = true;
+    f["current"]["wind_direction_10m"] = true;
+    f["current"]["is_day"] = true;
+    f["hourly"]["time"] = true;
+    f["hourly"]["temperature_2m"] = true;
+    f["hourly"]["precipitation_probability"] = true;
+    f["hourly"]["weather_code"] = true;
+    f["hourly"]["is_day"] = true;
+    f["daily"]["time"] = true;
+    f["daily"]["weather_code"] = true;
+    f["daily"]["temperature_2m_max"] = true;
+    f["daily"]["temperature_2m_min"] = true;
+    f["daily"]["precipitation_probability_max"] = true;
+    f["daily"]["sunrise"] = true;
+    f["daily"]["sunset"] = true;
+  }
+
+  JsonDocument doc;
+  if (!httpGetJson(url, doc, &filt, 8000)) return false;
+  JsonObject cur = doc["current"];
+  if (cur.isNull() || cur["temperature_2m"].isNull()) return false;
+
+  d.provider = 1;
+  d.weatherCode = jint(cur["weather_code"]);
+  d.tempC = jnum(cur["temperature_2m"]);
+  d.tempMinC = d.tempC;
+  d.tempMaxC = d.tempC;
+  d.humidity = jint(cur["relative_humidity_2m"]);
+  d.windKmh = jnum(cur["wind_speed_10m"]);
+  d.windDeg = jint(cur["wind_direction_10m"]);
+  copyStr(d.location, sizeof(d.location), cfg.city.length() ? cfg.city.c_str() : "Погода");
+  copyStr(d.description, sizeof(d.description), wmoDescRu(d.weatherCode));
+
+  JsonArray dtime = doc["daily"]["time"].as<JsonArray>();
+  JsonArray dcode = doc["daily"]["weather_code"].as<JsonArray>();
+  JsonArray dtmax = doc["daily"]["temperature_2m_max"].as<JsonArray>();
+  JsonArray dtmin = doc["daily"]["temperature_2m_min"].as<JsonArray>();
+  JsonArray dprec = doc["daily"]["precipitation_probability_max"].as<JsonArray>();
+  JsonArray drise = doc["daily"]["sunrise"].as<JsonArray>();
+  JsonArray dset = doc["daily"]["sunset"].as<JsonArray>();
+
+  if (drise && drise.size() > 0) hmFromIso(drise[0] | "", d.sunrise);
+  if (dset && dset.size() > 0) hmFromIso(dset[0] | "", d.sunset);
+  if (dtmax && dtmax.size() > 0 && !dtmax[0].isNull()) d.tempMaxC = jnum(dtmax[0]);
+  if (dtmin && dtmin.size() > 0 && !dtmin[0].isNull()) d.tempMinC = jnum(dtmin[0]);
+
+  for (int k = 0; k < WEATHER_FORECAST_DAYS; ++k) {
+    int di = k + 1;
+    if (!dtime || di >= (int)dtime.size()) break;
+    struct tm day;
+    if (parseYmd(dtime[di] | "", day)) d.days[k].wday = (int8_t)day.tm_wday;
+    if (dcode && di < (int)dcode.size() && !dcode[di].isNull())
+      d.days[k].weatherCode = jint(dcode[di]);
+    if (dtmax && di < (int)dtmax.size() && !dtmax[di].isNull())
+      d.days[k].tempMaxC = jnum(dtmax[di]);
+    if (dtmin && di < (int)dtmin.size() && !dtmin[di].isNull())
+      d.days[k].tempMinC = jnum(dtmin[di]);
+    if (dprec && di < (int)dprec.size() && !dprec[di].isNull())
+      d.days[k].precipChance = (int)lroundf(jnum(dprec[di]));
+  }
+
+  JsonArray htime = doc["hourly"]["time"].as<JsonArray>();
+  JsonArray htemp = doc["hourly"]["temperature_2m"].as<JsonArray>();
+  JsonArray hprec = doc["hourly"]["precipitation_probability"].as<JsonArray>();
+  JsonArray hcode = doc["hourly"]["weather_code"].as<JsonArray>();
+  JsonArray hday = doc["hourly"]["is_day"].as<JsonArray>();
+
+  time_t nowT = time(nullptr);
+  struct tm nowTm;
+  localtime_r(&nowT, &nowTm);
+  time_t hour0 = nowT - nowTm.tm_sec - nowTm.tm_min * 60;
+  int start = -1;
+  if (htime) {
+    for (size_t i = 0; i < htime.size(); ++i) {
+      time_t t = parseIsoLocal(htime[i] | "");
+      if (t && t >= hour0) { start = (int)i; break; }
+    }
+  }
+  if (start >= 0) {
+    bool got = false;
+    for (int i = 0; i < WEATHER_ICON_HOURS; ++i) {
+      int j = start + i;
+      if (j >= (int)htime.size()) break;
+      if (i < WEATHER_FORECAST_HOURS) {
+        if (htemp && j < (int)htemp.size() && !htemp[j].isNull())
+          d.hourTempC[i] = jnum(htemp[j]);
+        if (hprec && j < (int)hprec.size() && !hprec[j].isNull())
+          d.hourPrecip[i] = (int8_t)(int)lroundf(jnum(hprec[j]));
+        else
+          d.hourPrecip[i] = -1;
+      }
+      if (hcode && j < (int)hcode.size() && !hcode[j].isNull())
+        d.hourCode[i] = (int8_t)jint(hcode[j]);
+      d.hourDay[i] = (hday && j < (int)hday.size()) ? (jint(hday[j]) ? 1 : 0) : 1;
+      got = true;
+    }
+    if (got) d.hourStart = (int8_t)nowTm.tm_hour;
+  }
+  return true;
+}
+
+// ---- wttr.in --------------------------------------------------------------
+
+static bool fetchWttr(WeatherData& d, WeatherConfig& cfg) {
+  String loc;
+  if (cfg.city.length())
+    loc = urlEncode(cfg.city);
+  else if (cfg.hasCoords())
+    loc = String(cfg.lat, 4) + "," + String(cfg.lon, 4);
+  else
+    return false;
+
+  String url = String("http://wttr.in/") + loc + "?format=j1&lang=ru";
+
+  JsonDocument filt;
+  {
+    JsonObject f = filt.to<JsonObject>();
+    f["nearest_area"][0]["areaName"][0]["value"] = true;
+    f["current_condition"][0]["temp_C"] = true;
+    f["current_condition"][0]["humidity"] = true;
+    f["current_condition"][0]["windspeedKmph"] = true;
+    f["current_condition"][0]["winddirDegree"] = true;
+    f["current_condition"][0]["weatherCode"] = true;
+    f["current_condition"][0]["lang_ru"][0]["value"] = true;
+    f["weather"][0]["date"] = true;
+    f["weather"][0]["maxtempC"] = true;
+    f["weather"][0]["mintempC"] = true;
+    f["weather"][0]["astronomy"][0]["sunrise"] = true;
+    f["weather"][0]["astronomy"][0]["sunset"] = true;
+    f["weather"][0]["hourly"][0]["time"] = true;
+    f["weather"][0]["hourly"][0]["tempC"] = true;
+    f["weather"][0]["hourly"][0]["weatherCode"] = true;
+    f["weather"][0]["hourly"][0]["chanceofrain"] = true;
+  }
+
+  JsonDocument doc;
+  if (!httpGetJson(url, doc, &filt, 9000)) return false;
+  JsonObject cur = doc["current_condition"][0];
+  if (cur.isNull() || cur["temp_C"].isNull()) return false;
+
+  d.provider = 2;
+  d.weatherCode = wwoToWmo(jint(cur["weatherCode"]));
+  d.tempC = jnum(cur["temp_C"]);
+  d.tempMinC = d.tempC;
+  d.tempMaxC = d.tempC;
+  d.humidity = jint(cur["humidity"]);
+  d.windKmh = jnum(cur["windspeedKmph"]);
+  d.windDeg = jint(cur["winddirDegree"]);
+
+  const char* area = doc["nearest_area"][0]["areaName"][0]["value"] | "";
+  copyStr(d.location, sizeof(d.location),
+          cfg.city.length() ? cfg.city.c_str() : (area[0] ? area : "Погода"));
+  const char* ru = cur["lang_ru"][0]["value"] | "";
+  copyStr(d.description, sizeof(d.description), ru[0] ? ru : wmoDescRu(d.weatherCode));
+
+  JsonArray wdays = doc["weather"].as<JsonArray>();
+  if (wdays && wdays.size() > 0) {
+    JsonObject w0 = wdays[0];
+    if (!w0["maxtempC"].isNull()) d.tempMaxC = jnum(w0["maxtempC"]);
+    if (!w0["mintempC"].isNull()) d.tempMinC = jnum(w0["mintempC"]);
+    int mm = -1;
+    parseWttr12(w0["astronomy"][0]["sunrise"] | "", mm, d.sunrise);
+    parseWttr12(w0["astronomy"][0]["sunset"] | "", mm, d.sunset);
+  }
+
+  // Days after today (wttr.in returns today + two following days).
+  for (size_t di = 1; di < wdays.size() && di - 1 < WEATHER_FORECAST_DAYS; ++di) {
+    int k = (int)di - 1;
+    JsonObject wd = wdays[di];
+    struct tm day;
+    if (parseYmd(wd["date"] | "", day)) d.days[k].wday = (int8_t)day.tm_wday;
+    if (!wd["maxtempC"].isNull()) d.days[k].tempMaxC = jnum(wd["maxtempC"]);
+    if (!wd["mintempC"].isNull()) d.days[k].tempMinC = jnum(wd["mintempC"]);
+    int maxPop = -1, noonCode = 3, bestNoonDist = 9999;
+    for (JsonObject h : wd["hourly"].as<JsonArray>()) {
+      int hm = jint(h["time"]);
+      int dist = abs((hm / 100) * 60 + (hm % 100) - 720);
+      if (dist < bestNoonDist) {
+        bestNoonDist = dist;
+        noonCode = wwoToWmo(jint(h["weatherCode"]));
+      }
+      int pop = jint(h["chanceofrain"]);
+      if (pop > maxPop) maxPop = pop;
+    }
+    d.days[k].weatherCode = noonCode;
+    d.days[k].precipChance = maxPop;
+  }
+
+  time_t nowT = time(nullptr);
+  struct tm nowTm;
+  localtime_r(&nowT, &nowTm);
+  time_t hour0 = nowT - nowTm.tm_sec - nowTm.tm_min * 60;
+  bool anyHour = false;
+
+  for (int i = 0; i < WEATHER_ICON_HOURS; ++i) {
+    time_t target = hour0 + (time_t)i * 3600;
+    long bestDiff = LONG_MAX;
+    time_t prevDt = 0, nextDt = 0;
+    float bestT = d.tempC, prevT = 0.0f, nextT = 0.0f;
+    bool havePrev = false, haveNext = false;
+    int bestCode = d.weatherCode, bestPop = -1;
+    bool bestDay = true;
+
+    for (size_t di = 0; di < wdays.size(); ++di) {
+      JsonObject wd = wdays[di];
+      struct tm day;
+      if (!parseYmd(wd["date"] | "", day)) continue;
+      int riseM = -1, setM = -1;
+      char tmp[6];
+      parseWttr12(wd["astronomy"][0]["sunrise"] | "", riseM, tmp);
+      parseWttr12(wd["astronomy"][0]["sunset"] | "", setM, tmp);
+      for (JsonObject h : wd["hourly"].as<JsonArray>()) {
+        int hm = jint(h["time"]);
+        struct tm t = day;
+        t.tm_hour = hm / 100;
+        t.tm_min = hm % 100;
+        t.tm_sec = 0;
+        t.tm_isdst = -1;
+        time_t dt = mktime(&t);
+        if (dt <= 0) continue;
+        float temp = jnum(h["tempC"]);
+        int minuteOfDay = t.tm_hour * 60 + t.tm_min;
+        bool daylight = !isNightAt(minuteOfDay, riseM, setM);
+        if (dt <= target && (!havePrev || dt > prevDt)) { prevDt = dt; prevT = temp; havePrev = true; }
+        if (dt >= target && (!haveNext || dt < nextDt)) { nextDt = dt; nextT = temp; haveNext = true; }
+        long long diff = (long long)dt - (long long)target;
+        if (diff < 0) diff = -diff;
+        if (diff < bestDiff) {
+          bestDiff = (long)diff;
+          bestT = temp;
+          bestCode = wwoToWmo(jint(h["weatherCode"]));
+          bestPop = jint(h["chanceofrain"]);
+          bestDay = daylight;
+        }
+      }
+    }
+    if (bestDiff == LONG_MAX) break;
+    d.hourCode[i] = (int8_t)bestCode;
+    d.hourDay[i] = bestDay ? 1 : 0;
+    if (i < WEATHER_FORECAST_HOURS) {
+      float tv = bestT;
+      if (havePrev && haveNext && nextDt > prevDt) {
+        tv = prevT + (nextT - prevT) * ((float)(target - prevDt) / (float)(nextDt - prevDt));
+      } else if (havePrev && !haveNext) {
+        tv = prevT;
+      } else if (!havePrev && haveNext) {
+        tv = nextT;
+      }
+      d.hourTempC[i] = tv;
+      d.hourPrecip[i] = (int8_t)bestPop;
+    }
+    anyHour = true;
+  }
+  if (anyHour) d.hourStart = (int8_t)nowTm.tm_hour;
+  return true;
+}
+
+bool weatherFetch(WeatherData& out, WeatherConfig& cfg) {
+  initWeatherData(out);
+  bool ok = false;
+  if (cfg.hasOwm()) ok = fetchOwm(out, cfg);
+  if (!ok && cfg.hasFallback()) {
+    ok = fetchOpenMeteo(out, cfg);
+    if (!ok && cfg.hasFallback()) ok = fetchWttr(out, cfg);
+  }
+  if (!ok) return false;
+  time_t nowT = time(nullptr);
+  finalizeWeather(out, nowT);
+  LOGI(T_Main, printf, "Weather source: %s\n",
+       out.provider == 0 ? "OpenWeatherMap" : (out.provider == 1 ? "Open-Meteo" : "wttr.in"));
+  return true;
+}
+
+static void loadApiConfig() {
+  WeatherConfig c;
+  _apiOk = weatherLoadConfig(c);
+  _apiKey = c.apikey;
+  _city = c.city;
+  _cityId = c.cityId;
+  _lat = c.lat;
+  _lon = c.lon;
   _cfgLoaded = true;
 }
 
@@ -104,254 +891,26 @@ WeatherIconKind weatherIconFromCode(int code) {
   return WICON_RAIN;
 }
 
-// OpenWeatherMap condition id -> WMO-like code used by the icon renderer.
-static int owmToWmo(int id) {
-  if (id >= 200 && id < 300) return 95;             // thunderstorm
-  if (id >= 300 && id < 400) {                      // drizzle
-    if (id == 300 || id == 301) return 51;
-    if (id == 302 || id == 312 || id == 314 || id == 321) return 55;
-    return 53;
-  }
-  if (id >= 500 && id < 600) {                      // rain
-    if (id == 500) return 61;
-    if (id == 501) return 63;
-    if (id >= 502 && id <= 504) return 65;
-    if (id == 511) return 66;
-    if (id >= 520 && id <= 524) return id == 520 ? 80 : (id == 521 ? 81 : 82);
-    if (id == 531) return 80;
-    return 63;
-  }
-  if (id >= 600 && id < 700) {                      // snow
-    if (id == 600 || id == 601) return 71;
-    if (id == 602) return 75;
-    if (id == 611 || id == 612 || id == 613) return 66;  // sleet
-    if (id >= 615 && id <= 617) return 73;
-    if (id == 620 || id == 621) return 73;
-    if (id == 622) return 75;
-    return 71;
-  }
-  if (id >= 700 && id < 800) {                      // atmosphere
-    if (id == 771 || id == 781) return 95;          // squall / tornado
-    return 45;
-  }
-  if (id == 800) return 0;                          // clear sky
-  if (id == 801) return 1;                          // few clouds
-  if (id == 802) return 2;                          // scattered clouds
-  if (id == 803 || id == 804) return 3;             // broken / overcast
-  return 3;
-}
-
-static bool fetchJson(const String& url, JsonDocument& doc, JsonDocument* filter) {
-  HTTPClient http;
-  http.setTimeout(8000);
-  if (!http.begin(url)) return false;
-  int code = http.GET();
-  if (code != HTTP_CODE_OK) {
-    LOGW(T_Main, printf, "Weather HTTP %d\n", code);
-    http.end();
-    return false;
-  }
-  DeserializationError err;
-  if (filter)
-    err = deserializeJson(doc, *http.getStreamPtr(), DeserializationOption::Filter(*filter));
-  else
-    err = deserializeJson(doc, *http.getStreamPtr());
-  http.end();
-  if (err) {
-    LOGW(T_Main, printf, "Weather JSON error: %s\n", err.c_str());
-    return false;
-  }
-  return true;
-}
-
-static void fmtLocalTime(time_t t, char out[6]) {
-  if (t <= 0) {
-    strcpy(out, "--:--");
-    return;
-  }
-  struct tm tm;
-  localtime_r(&t, &tm);
-  snprintf(out, 6, "%02d:%02d", tm.tm_hour, tm.tm_min);
-}
-
 static bool fetchWeather() {
   if (!_apiOk) return false;
+  WeatherConfig cfg;
+  cfg.apikey = _apiKey;
+  cfg.cityId = _cityId;
+  cfg.city = _city;
+  cfg.lat = _lat;
+  cfg.lon = _lon;
 
-  String key = _apiKey;
-  uint32_t cid = _cityId;
-  String base = String("http://api.openweathermap.org/data/2.5/");
-  String suffix = String("?units=metric&lang=ru&id=") + String((unsigned long)cid) + "&APPID=" + key;
-  String curUrl = base + "weather" + suffix;
-  String fcUrl  = base + "forecast" + suffix;
-
-  // Only request the fields the weather clock actually uses.
-  JsonDocument curFilter;
-  {
-    JsonObject f = curFilter.to<JsonObject>();
-    f["weather"][0]["id"] = true;
-    f["main"]["temp"] = true;
-    f["main"]["temp_min"] = true;
-    f["main"]["temp_max"] = true;
-    f["main"]["humidity"] = true;
-    f["wind"]["speed"] = true;
-    f["sys"]["sunrise"] = true;
-    f["sys"]["sunset"] = true;
+  WeatherData fresh;
+  bool ok = weatherFetch(fresh, cfg);
+  if (cfg.updated) {
+    _apiKey = cfg.apikey;
+    _cityId = cfg.cityId;
+    _city = cfg.city;
+    _lat = cfg.lat;
+    _lon = cfg.lon;
+    weatherPersistConfig(cfg);
   }
-
-  JsonDocument cur;
-  if (!fetchJson(curUrl, cur, &curFilter)) return false;
-
-  JsonObject c = cur.as<JsonObject>();
-  int curOwm = c["weather"][0]["id"] | 800;
-  float curTemp = c["main"]["temp"] | 0.0f;
-  float curMin = c["main"]["temp_min"] | curTemp;
-  float curMax = c["main"]["temp_max"] | curTemp;
-  int curHum = c["main"]["humidity"] | 0;
-  float curWindMs = c["wind"]["speed"] | 0.0f;
-
-  WeatherData fresh = {};
-  fresh.valid = true;
-  fresh.tempC = curTemp;
-  fresh.tempMinC = curMin;
-  fresh.tempMaxC = curMax;
-  fresh.humidity = curHum;
-  fresh.windKmh = curWindMs * 3.6f;
-  fresh.weatherCode = owmToWmo(curOwm);
-  fresh.hourStart = -1;
-  for (int i = 0; i < WEATHER_FORECAST_DAYS; ++i) {
-    fresh.days[i].wday = -1;
-    fresh.days[i].weatherCode = 3;
-    fresh.days[i].precipChance = -1;
-  }
-  fmtLocalTime((time_t)(c["sys"]["sunrise"] | 0LL), fresh.sunrise);
-  fmtLocalTime((time_t)(c["sys"]["sunset"] | 0LL), fresh.sunset);
-
-  JsonDocument fcFilter;
-  {
-    JsonObject f = fcFilter.to<JsonObject>();
-    f["list"][0]["dt"] = true;
-    f["list"][0]["main"]["temp"] = true;
-    f["list"][0]["main"]["temp_min"] = true;
-    f["list"][0]["main"]["temp_max"] = true;
-    f["list"][0]["weather"][0]["id"] = true;
-    f["list"][0]["pop"] = true;
-  }
-
-  JsonDocument fc;
-  if (fetchJson(fcUrl, fc, &fcFilter)) {
-    time_t nowT = time(nullptr);
-    struct tm nowTm;
-    localtime_r(&nowT, &nowTm);
-
-    static time_t ft[WEATHER_MAX_FC];
-    static float ftemp[WEATHER_MAX_FC], ftmin[WEATHER_MAX_FC], ftmax[WEATHER_MAX_FC];
-    static int fcode[WEATHER_MAX_FC], fpop[WEATHER_MAX_FC];
-    int nf = 0;
-
-    JsonArray list = fc["list"].as<JsonArray>();
-    for (JsonObject e : list) {
-      if (nf >= WEATHER_MAX_FC) break;
-      time_t dt = (time_t)(e["dt"] | 0LL);
-      if (!dt) continue;
-      float t = e["main"]["temp"] | 0.0f;
-      ft[nf] = dt;
-      ftemp[nf] = t;
-      ftmin[nf] = e["main"]["temp_min"] | t;
-      ftmax[nf] = e["main"]["temp_max"] | t;
-      fcode[nf] = owmToWmo(e["weather"][0]["id"] | curOwm);
-      float pop = e["pop"] | -1.0f;
-      fpop[nf] = pop >= 0.0f ? (int)lroundf(pop * 100.0f) : -1;
-      ++nf;
-    }
-
-    if (nf > 0) {
-      // Aggregate today's min/max and the next three days from 3-hour steps.
-      float tminToday = curMin, tmaxToday = curMax;
-      bool todayAny = false;
-      struct DayAcc {
-        int key;
-        int8_t wday;
-        float tmin, tmax;
-        int pop;
-        int code;
-        int middayDist;
-        int hour;
-      } acc[WEATHER_FORECAST_DAYS];
-      int na = 0;
-
-      for (int i = 0; i < nf; ++i) {
-        struct tm et;
-        localtime_r(&ft[i], &et);
-        bool sameDay = et.tm_year == nowTm.tm_year && et.tm_yday == nowTm.tm_yday;
-        if (sameDay) {
-          if (!todayAny) { tminToday = ftmin[i]; tmaxToday = ftmax[i]; todayAny = true; }
-          else {
-            tminToday = min(tminToday, ftmin[i]);
-            tmaxToday = max(tmaxToday, ftmax[i]);
-          }
-          continue;
-        }
-        int key = et.tm_year * 400 + et.tm_yday;
-        int j = -1;
-        for (int k = 0; k < na; ++k)
-          if (acc[k].key == key) { j = k; break; }
-        if (j < 0) {
-          if (na >= WEATHER_FORECAST_DAYS) continue;
-          j = na++;
-          acc[j].key = key;
-          acc[j].wday = (int8_t)et.tm_wday;
-          acc[j].tmin = ftmin[i];
-          acc[j].tmax = ftmax[i];
-          acc[j].pop = fpop[i];
-          acc[j].code = fcode[i];
-          acc[j].middayDist = abs(et.tm_hour - 12);
-          acc[j].hour = et.tm_hour;
-        } else {
-          acc[j].tmin = min(acc[j].tmin, ftmin[i]);
-          acc[j].tmax = max(acc[j].tmax, ftmax[i]);
-          if (fpop[i] > acc[j].pop) acc[j].pop = fpop[i];
-          int d = abs(et.tm_hour - 12);
-          if (d < acc[j].middayDist) {
-            acc[j].middayDist = d;
-            acc[j].code = fcode[i];
-            acc[j].hour = et.tm_hour;
-          }
-        }
-      }
-      if (todayAny) {
-        fresh.tempMinC = tminToday;
-        fresh.tempMaxC = tmaxToday;
-      }
-      for (int k = 0; k < na && k < WEATHER_FORECAST_DAYS; ++k) {
-        fresh.days[k].wday = acc[k].wday;
-        fresh.days[k].weatherCode = acc[k].code;
-        fresh.days[k].tempMinC = acc[k].tmin;
-        fresh.days[k].tempMaxC = acc[k].tmax;
-        fresh.days[k].precipChance = acc[k].pop;
-      }
-
-      // Interpolate 3-hour steps into the next 12 hourly points.
-      fresh.hourStart = (int8_t)nowTm.tm_hour;
-      for (int i = 0; i < WEATHER_FORECAST_HOURS; ++i) {
-        time_t target = nowT + (time_t)i * 3600;
-        int idx = 0;
-        while (idx < nf - 1 && ft[idx + 1] <= target) ++idx;
-        float t;
-        if (target <= ft[0]) t = ftemp[0];
-        else if (target >= ft[nf - 1]) t = ftemp[nf - 1];
-        else {
-          time_t span = ft[idx + 1] - ft[idx];
-          float frac = span > 0 ? (float)(target - ft[idx]) / (float)span : 0.0f;
-          t = ftemp[idx] + (ftemp[idx + 1] - ftemp[idx]) * frac;
-        }
-        fresh.hourTempC[i] = t;
-        int pi = target >= ft[nf - 1] ? nf - 1 : (idx + 1 < nf ? idx + 1 : idx);
-        fresh.hourPrecip[i] = (int8_t)fpop[pi];
-      }
-    }
-  } else {
-    LOGW(T_Main, println, "Weather forecast fetch failed, using current only");
-  }
+  if (!ok) return false;
 
   fresh.fetchedAt = millis();
 

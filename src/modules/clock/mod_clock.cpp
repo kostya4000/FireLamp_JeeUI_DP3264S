@@ -49,7 +49,8 @@ ClockModule::ClockModule() : GenericModuleProfiles(T_clock) {
   ESP_ERROR_CHECK(esp_event_handler_instance_register_with(evt::get_hndlr(), LAMP_STATE_EVENTS, ESP_EVENT_ANY_ID, ClockModule::_event_hndlr, this, &_hdlr_lmp_state_evt));
   clk.cb.id = (size_t)&clk;   // make unique id for clock overlay
   date.cb.id = (size_t)&date; // make unique id for date overlay
-  set( TASK_SECOND, TASK_FOREVER, [this](){ moduleRunner(); } );
+  // 2 Hz tick: seconds, minute change and the blinking HH:MM colon.
+  set( TASK_SECOND / 2, TASK_FOREVER, [this](){ moduleRunner(); } );
   ts.addTask(*this);
 }
 
@@ -242,21 +243,27 @@ void ClockModule::moduleRunner(){
     redraw = true;
   }
 
+  static int _last_sec = -1;
+  static int _last_colon = -1;
+  int colon_on = ((millis() / 500U) & 1U) == 0 ? 1 : 0;
+
   std::time_t now;
   std::time(&now);
   std::tm *tm = std::localtime(&now);
 
   // force redraw on a date shift, i.e. ntp adjustment, etc
-  if (now - last_date>60) redraw = true;
+  if (last_date && (now > last_date ? now - last_date : last_date - now) > 60) redraw = true;
 
-  // check if I need to refresh clock on display
-  if (clk.show_seconds || tm->tm_sec == 0 || redraw )
+  // HH:MM colon blinks at 1 Hz; seconds change every second.
+  if (redraw || tm->tm_sec != _last_sec || colon_on != _last_colon)
     _print_clock(tm);
 
   // check if I need to refresh date on display once in an hour
-  if (date_show && ( redraw || (tm->tm_min == 0 && tm->tm_sec == 0 ) ) )
+  if (date_show && (redraw || (tm->tm_sec != _last_sec && tm->tm_min == 0 && tm->tm_sec == 0)))
     _print_date(tm);
 
+  _last_sec = tm->tm_sec;
+  _last_colon = colon_on;
   last_date = now;
   redraw = false;
 }
@@ -266,26 +273,38 @@ void ClockModule::_print_clock(std::tm *tm){
   std::lock_guard<std::mutex> lock(mtx);
 
   _textmask_clk->fillScreen(0);
-  char result[std::size("20:00")];
+  char hour[4], minute[4];
+  std::strftime(hour, sizeof(hour), clk.twelwehr ? "%I" : "%H", tm);
+  std::strftime(minute, sizeof(minute), "%M", tm);
 
-  std::strftime(result, std::size(result), clk.twelwehr ? "%I:%M" : "%R", tm);    // "%R" equivalent to "%H:%M"
   // put a space inplace of a leading zero when in 24h mode
-  if (tm->tm_hour < 10 || (clk.twelwehr && (tm->tm_hour % 12 < 10)) )
-    result[0] = 0x20;
+  if (tm->tm_hour < 10 || (clk.twelwehr && (tm->tm_hour % 12 < 10)))
+    hour[0] = 0x20;
 
   _textmask_clk->setFont(fonts[clk.font_index]);
-
-  //_textmask_clk->getTextBounds(result, clk.x, clk.y, &x, &y, &w, &h);
   _textmask_clk->setCursor(clk.baseline_shift_x, clk.h - clk.baseline_shift_y);
 
-  _textmask_clk->print(result);
+  _textmask_clk->print(hour);
+
+  // Blink only the hours:minutes separator. To keep digit positions stable
+  // when the colon is hidden, advance the cursor over the colon glyph
+  // without drawing it instead of omitting the character.
+  if (((millis() / 500U) & 1U) == 0){
+    _textmask_clk->print(":");
+  } else {
+    _textmask_clk->setTextColor(0);
+    _textmask_clk->print(":");
+    _textmask_clk->setTextColor(65535);
+  }
+
+  _textmask_clk->print(minute);
 
   if (clk.show_seconds){
     _textmask_clk->setFont(fonts[clk.seconds_font_index]);
-    std::strftime(result, std::size(result), ":%S", tm);
-    //LOGV(T_Module, printf, "fill sec bounds: %d, %d, %u, %u\n", clk.scursor_x, clk.scursor_y-h+1, clk.smaxW-w, h);
-    //LOGV(T_Module, printf, "sec: %s, font:%u, clr:%u, bounds: %d, %d, %u, %u\n", result, clk.seconds_font_index, clk.color, clk.scursor_x, clk.scursor_y, clk.smaxW, h);
-    _textmask_clk->print(result);
+    char sec[4];
+    std::strftime(sec, sizeof(sec), ":%S", tm);
+    // The separator between minutes and seconds is intentionally static.
+    _textmask_clk->print(sec);
   }
 }
 

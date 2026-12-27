@@ -984,24 +984,43 @@ void EffectWorker::_runnerHndlr(){
       vTaskDelay(1);
     }
 
-    if (!worker || !_status){
-      worker.reset();
-      display.clear();
-      _runnerTask_h = nullptr;
-      vTaskDelete(NULL);    // if there is no Effect instance spawned, there must be something wrong
-      return;
+    if (!_status){
+      // The worker may be restarted while this task is unwinding. Check the
+      // status under _mtx: _spawn holds _mtx while replacing `worker`, and
+      // start() takes it before deciding whether a runner is already alive.
+      lock.lock();
+      if (!_status){
+        worker.reset();
+        display.clear();
+        _runnerTask_h = nullptr;
+        lock.unlock();
+        vTaskDelete(NULL);
+        return;
+      }
+      lock.unlock();
+      continue;
     }
 
     // aquire mutex, if unseccessful then simply skip this run cycle
     if (!lock.try_lock())
       continue;
 
+    // Never inspect the raw `worker` pointer outside _mtx: during an effect
+    // switch _spawn resets it before creating the next instance. Seeing a
+    // transient nullptr here used to make the runner delete itself, leaving
+    // the clock overlay on a blank screen with no effect.
+    if (!worker || !_status){
+      lock.unlock();
+      continue;
+    }
+
     if (worker->run()){
       // release mutex
       lock.unlock();
       // Effect rendered a new frame into its own canvas; publish a snapshot
       // for the fixed-rate display compositor (overlays are composed there).
-      display.publishEffectFrame();
+      if (_status)
+        display.publishEffectFrame();
 
     // fps counter in debug mode
 #if defined(LAMP_DEBUG_LEVEL) && LAMP_DEBUG_LEVEL>2
@@ -1024,9 +1043,12 @@ void EffectWorker::_runnerHndlr(){
 }
 
 void EffectWorker::start(){
-  _status = true;
-  display.setEffectActive(true);
-  if (_runnerTask_h) return;    // we are already running
+  {
+    std::lock_guard<std::mutex> lock(_mtx);
+    _status = true;
+    display.setEffectActive(true);
+    if (_runnerTask_h) return;    // we are already running
+  }
   _spawn(getCurrentEffectNumber());      // spawn an instance of effect and run the task
 }
 
@@ -1036,7 +1058,9 @@ void EffectWorker::stop(){
   display.canvasProtect(false);     // legacy no-op, kept for compatibility
   // Clear the panel synchronously as well: if the runner task is between
   // frames or already gone, powering the lamp off must blank the screen
-  // immediately instead of leaving the last frame frozen.
+  // immediately instead of leaving the last frame frozen. Take _mtx so a
+  // frame finishing concurrently cannot publish into _snap after this clear.
+  std::lock_guard<std::mutex> lock(_mtx);
   display.clear();
 }
 

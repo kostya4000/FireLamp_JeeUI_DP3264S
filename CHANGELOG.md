@@ -1,5 +1,26 @@
 # Change Log
 
+## 4.2.71
+ - Clock overlay (`clock`): the hours:minutes colon now blinks at 1 Hz; the
+   minutes:seconds colon (when seconds are enabled) stays static. The clock
+   task ticks at 2 Hz and redraws on colon/second/minute changes.
+ - Fixed effect worker runner self-termination race on effect switch: during
+   `_spawn()` the worker pointer is reset under `_mtx`; the runner used to
+   check it outside the mutex, could observe a transient `nullptr`, clear the
+   display and delete itself. After that the effect stayed black while clock
+   overlays kept rendering (the reported periodic "clock without effect" on
+   OmniCron clock-profile switches). The runner now checks worker/status under
+   `_mtx`; `start()`/`stop()` synchronize runner lifecycle with `_mtx`.
+ - Weather service and WeatherClock now use a shared provider chain:
+   OpenWeatherMap (API key + city id) -> Open-Meteo (coordinates or city
+   geocoding) -> wttr.in. Weather text, forecast icon and WeatherClock data
+   are normalized from the first successful provider.
+ - Weather config (`/weather.json`) gained optional `city`, `lat`, `lon`
+   fields (WebUI "Сервис погоды"). A successful OWM response remembers its
+   coordinates and place name automatically for later fallback use.
+ - Note: from the test lamp network plain-HTTP requests to Open-Meteo and
+   wttr.in timed out (HTTPClient -11); OpenWeatherMap remained reachable.
+
 ## 4.2.70
  - Added official ESP32 4 MiB build (`env:esp32_4M`) without the S-PWM/LCD_CAM
    drivers: FM6373 (driver 7), DP3264S DMA/ring (drivers 8/9) are excluded;
