@@ -870,7 +870,7 @@ static void drawLunarScreen(LedFB_GFX* g, const struct tm& t, time_t now_t,
     };
     static const int16_t bx[4] = {5, 17, 33, 45};
     for (int i = 0; i < 4; ++i) drawClockDigit(g, dig[i], bx[i], 4, COL_WHITE);
-    if (!blink || ((nowms / 500U) & 1U) == 0){
+    if (!blink || ((nowms / 1000U) & 1U) == 0){
         gfxh::fillRect(g, 29, 8, 3, 3, COL_WHITE);
         gfxh::fillRect(g, 29, 15, 3, 3, COL_WHITE);
     }

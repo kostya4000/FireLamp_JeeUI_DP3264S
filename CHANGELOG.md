@@ -1,5 +1,10 @@
 # Change Log
 
+## 4.2.82
+ - Calendar Lunar Clock: the blinking colon in the big clock now toggles
+   once per second (1 s on / 1 s off, 2 s full cycle), matching the Clock and
+   Flip Clock modules.
+
 ## 4.2.81
  - Calendar Lunar Clock: day-length digits (`6ч 42м`) shifted **2 px right**
    so they no longer touch/overlap the day-length sun icon (both pixel 3×5
