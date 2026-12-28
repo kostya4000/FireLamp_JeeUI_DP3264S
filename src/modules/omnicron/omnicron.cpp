@@ -41,6 +41,7 @@
 #include "evtloop.h"
 #include <stdlib.h>
 #include <string.h>
+#include <algorithm>
 #include "EmbUI.h"
 #include "log.h"
 
@@ -106,28 +107,34 @@ void OmniCron::load_cfg(JsonVariantConst cfg){
   // Crontab tasks
   JsonArrayConst tabs = cfg[T_event];
 
-  _tasks.clear();
+  {
+    std::lock_guard<std::mutex> lock(_omtx);
+    _tasks.clear();
+    _actions.clear();
+  }
   _cronos.clear();
 
   LOGI(T_crontab, printf, "Loading %u crontab rules\n", tabs.size());
 
   for (JsonVariantConst e : tabs){
+    int act = e[T_active] | 0;
+    if (act < 0 || act > (int)omni_task_t::active_t::pwron) act = 0;
     omni_task_t t(
-        static_cast<omni_task_t::active_t>(e[T_active].as<uint32_t>()),   // active_t
-        0,                                                                // tid
-        e[T_descr].as<const char*>(),                                     // descr
-        e[T_crontab].as<const char*>(),                                   // rule
-        e[T_cmd].as<const char*>()                                        // exec commands
+        static_cast<omni_task_t::active_t>(act),
+        0,
+        e[T_descr] | "",
+        e[T_crontab] | "",
+        e[T_cmd] | ""
     );
 
     if (t.active != omni_task_t::active_t::disabled){
       LOGV(T_crontab, printf, "add task:%u, tab:%s\n", t.tid, t.descr.data());
-      t.tid = _cronos.addCallback(e[T_crontab], [this](cronos_tid id, void* arg){ _cron_callback(id, arg); });
-
-      // parse commands and add it to actions container for the specified tid
-      _parse_actions(t.tid, e[T_cmd].as<const char*>());
-      _tasks.emplace_back(std::move(t));
+      t.tid = _cronos.addCallback(t.crontab.c_str(), [this](cronos_tid id, void* arg){ _cron_callback(id, arg); });
+      _parse_actions(t.tid, t.cmd.c_str());
     }
+    // keep disabled tasks too, so the WebUI list and saved config preserve them
+    std::lock_guard<std::mutex> lock(_omtx);
+    _tasks.emplace_back(std::move(t));
   }
 }
 
@@ -135,38 +142,44 @@ void OmniCron::_cron_callback(cronos_tid id, void* arg){
   // this callback is called in cronos's xTimer thread
   LOGD(T_crontab, printf, "exec task:%u\n", id);
 
-  for (auto& i : _tasks){
-    // check if the task could only run when device's state in 'on'
-    if ((i.tid == id) && (i.active == omni_task_t::active_t::pwron) ){
-      /*
-        we are in a tricky situation - need to find out exact device's power state here and now
-        but the power event could have been missed or not sent for some reasons
-        so we need to spinlock this thread while we are waiting for reply from the lamp's class
-        in fact it should be instant since event's thread priority is higher but we need to be on a safe side 
-      */
-      size_t cnt{10}; // how many timer cycles we could wait
-
-      // set the flag
-      _await_pwr_event = true;
-      // send an event to discover current device's power state - our tasks depend on it
-      EVT_POST(LAMP_GET_EVENTS, e2int(evt::lamp_t::pwr));
-      while (_await_pwr_event && --cnt){
-        vTaskDelay(1);
-      }
-
-      if (!_device_pwr){
-        LOGD(T_crontab, printf, "won't exec task:%u when device is off\n", id);
-        return;
+  bool check_pwr = false;
+  {
+    std::lock_guard<std::mutex> lock(_omtx);
+    for (auto& i : _tasks){
+      if (i.tid == id && i.active == omni_task_t::active_t::pwron){
+        check_pwr = true;
+        break;
       }
     }
   }
-  for (auto& i : _actions){
-    LOGV(T_crontab, printf, "chk cmd id:%d, vs:%d\n", i.id, id);
-    if (i.id == id){
-      LOGV(T_crontab, printf, "cmd:%d, arg:%d\n", i.cmd, i.param);
-      // send command via event bus
-      EVT_POST_DATA(LAMP_SET_EVENTS, i.cmd, &i.param, sizeof(i.param));
+
+  if (check_pwr){
+    /*
+      need to find out exact device power state here and now; the power event
+      could have been missed or not sent, so wait briefly for the reply.
+    */
+    size_t cnt{10}; // how many timer cycles we could wait
+    _await_pwr_event = true;
+    EVT_POST(LAMP_GET_EVENTS, e2int(evt::lamp_t::pwr));
+    while (_await_pwr_event && --cnt){
+      vTaskDelay(1);
     }
+    if (!_device_pwr){
+      LOGD(T_crontab, printf, "won't exec task:%u when device is off\n", id);
+      return;
+    }
+  }
+
+  // Copy matching actions under the lock, post them outside it.
+  std::vector<omni_cmd_t> cmds;
+  {
+    std::lock_guard<std::mutex> lock(_omtx);
+    for (const auto& i : _actions)
+      if (i.id == id) cmds.push_back(i);
+  }
+  for (auto& i : cmds){
+    LOGV(T_crontab, printf, "cmd:%d, arg:%d\n", i.cmd, i.param);
+    EVT_POST_DATA(LAMP_SET_EVENTS, i.cmd, &i.param, sizeof(i.param));
   }
 }
 
@@ -205,6 +218,7 @@ int32_t omniCmdByName(const char* name, size_t len){
 void OmniCron::_parse_actions(cronos_tid id, const char* expr){
   // Accepts old numeric form "30=42, 11=100" and symbolic form
   // "show=weatherclock" / "calendar_mode=1,show=lunar" / "show=calendar".
+  std::lock_guard<std::mutex> lock(_omtx);
   const char* p = expr;
   while (p && *p){
     while (*p==' ' || *p=='\t' || *p==',' || *p==';' || *p=='\r' || *p=='\n') ++p;
@@ -272,6 +286,7 @@ void OmniCron::_parse_actions(cronos_tid id, const char* expr){
 }
 
 void OmniCron::_purge_actions(cronos_tid id){
+  std::lock_guard<std::mutex> lock(_omtx);
   auto i = _actions.begin();
   for ( ; i != _actions.end();){
     if (i->id == id)
@@ -282,6 +297,7 @@ void OmniCron::_purge_actions(cronos_tid id){
 }
 
 void OmniCron::generate_cfg(JsonVariant cfg) const {
+  std::lock_guard<std::mutex> lock(_omtx);
   JsonArray arr = cfg[T_event].to<JsonArray>();
   LOGV(T_crontab, printf, "serializing %u tasks\n", _tasks.size());
   for (const auto& i : _tasks){
@@ -300,16 +316,12 @@ void OmniCron::mkEmbUIpage(Interface *interf, JsonVariantConst data, const char*
   interf->json_frame_interface();
   interf->json_section_uidata();
   interf->uidata_pick( key.c_str() );
-/*
-  // Main frame MUST be flushed before sending other ui_data sections
-  interf->json_frame_flush();
-*/
+
   // prepare an object with cron rules, loaded via js from WebUI
   interf->json_frame_jscall("omnicron_tasks_load");
     JsonDocument doc;
     generate_cfg(doc.to<JsonObject>());
     interf->json_object_add(doc);
-//  interf->json_frame_flush();
 
   // 'new' and 'exit' buttons
   interf->json_frame_interface();
@@ -328,96 +340,83 @@ void OmniCron::_task_get(Interface *interf, JsonVariantConst data, const char* a
   interf->uidata_pick( T_mod_omnicron_task );
   interf->json_frame_flush();
 
-  // check if it's a real task id has been requested that I can post value data
-  if (idx < 0 || idx >= _tasks.size())
-    return;
-
-  auto t = _tasks.at(idx);
+  omni_task_t t;
+  {
+    std::lock_guard<std::mutex> lock(_omtx);
+    if (idx < 0 || idx >= (int)_tasks.size())
+      return;
+    t = _tasks.at(idx);
+  }
 
   interf->json_frame_value();
-
   interf->value(T_active, static_cast<unsigned>(t.active));
   interf->value(T_descr, t.descr);
   interf->value(T_crontab, t.crontab);
   interf->value(T_idx, idx);
   interf->value(T_cmd, t.cmd);
-
-/*
-  String cmd;
-  cmd.reserve(64);
-
-  for (const auto& c : _actions){
-    if (c.id == t->tid){
-      cmd += c.cmd;
-      cmd += (char)0x3d;  // '='
-      cmd += c.param;
-      cmd += (char)0x2c;  // ','
-    }
-  }
-
-  cmd.remove(cmd.length()-1, 1);
-*/
   interf->json_frame_flush();
 }
 
 void OmniCron::_task_set(Interface *interf, JsonVariantConst data, const char* action){
   int idx = data[T_idx];
-
-  if (idx >= static_cast<int>(_tasks.size())){
-    LOGV(T_crontab, printf, "Wrong task idx:%d\n", idx);
-    return;
+  {
+    std::lock_guard<std::mutex> lock(_omtx);
+    if (idx < -1 || idx >= static_cast<int>(_tasks.size())){
+      LOGV(T_crontab, printf, "Wrong task idx:%d\n", idx);
+      return;
+    }
   }
   LOGD(T_crontab, printf, "Set task with idx:%d\n", idx);
 
+  int act = data[T_active].as<unsigned>();
+  if (act < 0 || act > (int)omni_task_t::active_t::pwron) act = 0;
+  const auto new_state = static_cast<omni_task_t::active_t>(act);
+  const char* descr = data[T_descr] | "";
+  const char* crontab = data[T_crontab] | "";
+  const char* cmd = data[T_cmd] | "";
+
   if (idx == -1){
     // this is a NEW rule
-    omni_task_t t({
-      static_cast<omni_task_t::active_t> (data[T_active].as<unsigned>()),
-      0,
-      data[T_descr].as<const char*>(),
-      data[T_crontab].as<const char*>(),data[T_cmd].as<const char*>()
-    });
-    if (t.active != omni_task_t::active_t::disabled){
-      // load task and it's actions to cronos
-      t.tid = _cronos.addCallback(data[T_crontab], [this](cronos_tid id, void* arg){ _cron_callback(id, arg); });
-      _parse_actions(t.tid, t.cmd.data());
+    omni_task_t t(new_state, 0, descr, crontab, cmd);
+    if (new_state != omni_task_t::active_t::disabled){
+      t.tid = _cronos.addCallback(crontab, [this](cronos_tid id, void* arg){ _cron_callback(id, arg); });
+      _parse_actions(t.tid, cmd);
     }
-
+    std::lock_guard<std::mutex> lock(_omtx);
     _tasks.emplace_back(std::move(t));
   } else {
-    // it's an update for existing rule
-    omni_task_t& t = _tasks.at(idx);
-
-    // first purge all tasks's rules
-    _purge_actions(t.tid);
-    t.descr = data[T_descr].as<const char*>();
-    t.crontab = data[T_crontab].as<const char*>();
-    t.cmd = data[T_cmd].as<const char*>();
-
-    // if tasks's state has changed
-    auto new_state = static_cast<omni_task_t::active_t> (data[T_active].as<unsigned>());
-
-    switch (new_state){
-      case omni_task_t::active_t::enabled :
-      case omni_task_t::active_t::pwron : {
-        if (t.active == omni_task_t::active_t::disabled){
-          // need to create a new task in cronos
-          t.tid = _cronos.addCallback(data[T_crontab], [this](cronos_tid id, void* arg){ _cron_callback(id, arg); });
-        } else {
-          // task has been active already, need to update the expression only
-          _cronos.setExpr(t.tid, t.crontab.c_str());
-        }
-      }
-        break;
-
-      default:
-        // remove task from cronos if any
-        _cronos.removeTask(t.tid);
+    omni_task_t::active_t old_state;
+    cronos_tid old_tid;
+    cronos_tid use_tid = 0;
+    {
+      std::lock_guard<std::mutex> lock(_omtx);
+      omni_task_t& t = _tasks.at(idx);
+      old_state = t.active;
+      old_tid = t.tid;
+      t.descr = descr;
+      t.crontab = crontab;
+      t.cmd = cmd;
+      t.active = new_state;
+      if (new_state == omni_task_t::active_t::disabled)
         t.tid = 0;
     }
 
-    // update new task's state
-    t.active = new_state;
+    _purge_actions(old_tid);
+
+    if (new_state == omni_task_t::active_t::disabled){
+      if (old_state != omni_task_t::active_t::disabled && old_tid)
+        _cronos.removeTask(old_tid);
+    } else {
+      if (old_state == omni_task_t::active_t::disabled || !old_tid){
+        use_tid = _cronos.addCallback(crontab, [this](cronos_tid id, void* arg){ _cron_callback(id, arg); });
+        std::lock_guard<std::mutex> lock(_omtx);
+        _tasks.at(idx).tid = use_tid;
+      } else {
+        use_tid = old_tid;
+        _cronos.setExpr(use_tid, crontab);
+      }
+      _parse_actions(use_tid, cmd);
+    }
   }
 
   _cronos.reload();
@@ -430,17 +429,26 @@ void OmniCron::_task_set(Interface *interf, JsonVariantConst data, const char* a
 }
 
 void OmniCron::_task_remove(Interface *interf, JsonVariantConst data, const char* action){
-  auto i = _tasks.begin() + data.as<int>();
+  int idx = data.as<int>();
+  cronos_tid tid = 0;
+  {
+    std::lock_guard<std::mutex> lock(_omtx);
+    if (idx < 0 || idx >= (int)_tasks.size())
+      return;
+    tid = _tasks.at(idx).tid;
+    _tasks.erase(_tasks.begin() + idx);
+    _actions.erase(std::remove_if(_actions.begin(), _actions.end(),
+                                  [tid](const omni_cmd_t& c){ return c.id == tid; }),
+                   _actions.end());
+  }
 
-  if (i == _tasks.end())
-    return;
-
-  _purge_actions(i->tid);
-  _cronos.removeTask(i->tid);
-  _tasks.erase(i);
+  if (tid)
+    _cronos.removeTask(tid);
+  _cronos.reload();
 
   // load OmniCron's tasks list page
   mkEmbUIpage(interf, {}, NULL);
+  save();
 }
 
 void OmniCron::_lmpChEventHandler(esp_event_base_t base, int32_t id, void* data){

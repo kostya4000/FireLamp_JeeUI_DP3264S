@@ -1,5 +1,28 @@
 # Change Log
 
+## 4.2.83
+ - OmniCron: fixed web/UI freeze and stopped clock seconds when saving task
+   settings. The bundled CronoS library called FreeRTOS timer APIs with
+   `portMAX_DELAY` while holding its mutex (and from the timer service task
+   itself); under reloads the shared timer command queue could fill up and
+   deadlock the timer task, leaving the main loop/TaskScheduler stuck. CronoS
+   is now vendored locally (`lib/CronoS`) and patched to never block on timer
+   commands and to call them without holding its mutex; reload/addTask/clear
+   are deadlock-free.
+ - OmniCron module fixes:
+   - editing an existing active task now re-registers its commands
+     (`show=...` etc. were lost after saving edits);
+   - enabling a previously disabled task registers its commands;
+   - deleting a task now persists `/omnicron.json` and reloads the scheduler;
+   - disabled tasks are kept in the task list/file (instead of disappearing
+     on load/save), so the six default examples stay visible and editable;
+   - task list/actions are protected by a mutex against the timer task,
+     eliminating data races during save/execute; malformed/missing fields are
+     sanitized.
+ - OmniCron UI/README: documented crontab format (5 or 6 fields, local time),
+   task activity modes (`off` / always / lamp power on), commands and how to
+   add/edit/delete/enable the module.
+
 ## 4.2.82
  - Calendar Lunar Clock: the blinking colon in the big clock now toggles
    once per second (1 s on / 1 s off, 2 s full cycle), matching the Clock and

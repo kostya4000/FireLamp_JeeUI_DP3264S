@@ -66,6 +66,10 @@ class OmniCron : public GenericModule {
 	// scheduler object
 	CronoS _cronos;
 
+	// protects _tasks/_actions against concurrent access from the timer task
+	// and the main loop / WebUI handlers. Never hold while calling into _cronos.
+	mutable std::mutex _omtx;
+
 	// a set of available tasks to maintain
 	std::vector<omni_task_t> _tasks;
 
@@ -88,7 +92,7 @@ public:
 private:
 
 	// track device's power state
-	bool _device_pwr{false}, _await_pwr_event{false}; // this flag is set when were awaiting device power state event via message bus
+	volatile bool _device_pwr{false}, _await_pwr_event{false}; // this flag is set when were awaiting device power state event via message bus
 
 	esp_event_handler_instance_t _hdlr_lmp_change_evt = nullptr;
 	esp_event_handler_instance_t _hdlr_lmp_state_evt = nullptr;
