@@ -47,9 +47,12 @@ class CalendarModule : public GenericModule, public Task {
     int _w_id{800};
     bool _w_night{false};
     uint32_t _w_last{0};       // last weather fetch attempt (epoch seconds)
+    volatile bool _fetch_busy{false};
 
     void _draw(LedFB_GFX* gfx);
     void _poll();
+    void _fetchTask();
+    static void _fetchTaskEntry(void* arg);
     String _fetch_holiday(const struct tm& t);
     bool _fetch_weather();
 

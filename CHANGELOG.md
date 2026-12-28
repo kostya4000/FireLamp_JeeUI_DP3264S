@@ -1,5 +1,20 @@
 # Change Log
 
+## 4.2.81
+ - Calendar Lunar Clock: day-length digits (`6ч 42м`) shifted **2 px right**
+   so they no longer touch/overlap the day-length sun icon (both pixel 3×5
+   and built-in 5×8 fonts).
+ - Calendar periodic popup stability (fixes frequent reboots with active
+   Calendar/WeatherClock auto-display): holiday RSS and current-weather HTTP
+   requests now run in a one-shot background task instead of the main
+   loop/TaskScheduler task, so network stalls cannot block the lamp;
+   Calendar weather config is read through the shared mutex-protected
+   `weatherLoadConfig()` (no race with weather service/profile writes).
+ - Calendar fetch retry logic: the holiday lookup is attempted once per day
+   even when no holiday/fetch result is returned, and weather retry is
+   limited to once per 15 minutes even after failures (previously every popup
+   could issue blocking requests again).
+
 ## 4.2.80
  - Calendar Lunar Clock bottom row fine-tuned:
    - sunrise icon moved 3 px left, sunrise time 2 px left;

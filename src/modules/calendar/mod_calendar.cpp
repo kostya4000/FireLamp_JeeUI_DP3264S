@@ -14,6 +14,7 @@
 #include "date_format.hpp"
 #include "EmbUI.h"
 #include "embuifs.hpp"
+#include "../pixelclock/weather/weather.h"
 
 static constexpr const char* T_cal_24h    = "use24h";
 static constexpr const char* T_cal_blink  = "blink_colon";
@@ -957,8 +958,9 @@ static void drawLunarScreen(LedFB_GFX* g, const struct tm& t, time_t now_t,
     }
     char dl[16];
     snprintf(dl, sizeof(dl), "%dч %02dм", a.dayLen / 60, a.dayLen % 60);
-    if (!drawBuiltinCentered(g, mask, font, dl, 39, 51, 44, COL_YELLOW))
-        drawTextTall(g, 39 + (51 - textWidth(dl)) / 2, 44, dl, COL_YELLOW);
+    // Digits are shifted +2 px to the right so they do not touch the sun at cx=44.
+    if (!drawBuiltinCentered(g, mask, font, dl, 41, 51, 44, COL_YELLOW))
+        drawTextTall(g, 41 + (51 - textWidth(dl)) / 2, 44, dl, COL_YELLOW);
     // 24h day/night bar (x=41..88, 48 px), ticks at sunrise/sunset
     const int barX = 41, barW = 48, barY = 54;
     for (int i = 0; i < barW; ++i){
@@ -1145,26 +1147,16 @@ String CalendarModule::_fetch_holiday(const struct tm& t){
 }
 
 bool CalendarModule::_fetch_weather(){
-    JsonDocument wcfg;
-    if (embuifs::deserializeFile(wcfg, "/weather.json"))
+    WeatherConfig wc;
+    if (!weatherLoadConfig(wc) || !wc.hasOwm())
         return false;
-
-    JsonArray profiles = wcfg["profiles"].as<JsonArray>();
-    if (profiles.isNull() || profiles.size() == 0)
-        return false;
-
-    int lp = wcfg["last_profile"] | 0;
-    JsonObject wc = profiles[(lp >= 0 && lp < (int)profiles.size()) ? lp : 0]["cfg"].as<JsonObject>();
-    uint32_t city = wc["cityid"] | 0u;
-    const char* apikey = wc["apikey"] | "";
-    if (!city || !apikey || !*apikey) return false;
 
     String url;
     url.reserve(160);
     url += "http://api.openweathermap.org/data/2.5/weather?units=metric&lang=ru&id=";
-    url += city;
+    url += wc.cityId;
     url += "&APPID=";
-    url += apikey;
+    url += wc.apikey;
 
     HTTPClient http;
     http.setTimeout(6000);
@@ -1224,35 +1216,59 @@ void CalendarModule::_poll(){
     localtime_r(&now, &t);
     const int daykey = (t.tm_year + 1900) * 10000 + (t.tm_mon + 1) * 100 + t.tm_mday;
 
+    bool busy = _fetch_busy;
+    bool need_hol = false, need_w = false;
+    if (!busy){
+        std::lock_guard<std::mutex> lock(_mtx);
+        need_hol = _holiday_auto && _fetched_day != daykey;
+        need_w = _w_last == 0 || (uint32_t)now - _w_last >= 900u;
+    }
+    if (!busy && (need_hol || need_w)){
+        _fetch_busy = true;
+        // Network I/O must not run in the main loop/TaskScheduler task.
+        if (xTaskCreatePinnedToCore(_fetchTaskEntry, "calfetch", 8192, this, 1, nullptr, 0) != pdPASS){
+            _fetch_busy = false;
+        }
+    }
+
+    setInterval(300000UL); // wake every 5 min; actual weather refresh ~15 min
+}
+
+void CalendarModule::_fetchTaskEntry(void* arg){
+    static_cast<CalendarModule*>(arg)->_fetchTask();
+}
+
+void CalendarModule::_fetchTask(){
+    time_t now = time(nullptr);
+    struct tm t;
+    localtime_r(&now, &t);
+    const int daykey = (t.tm_year + 1900) * 10000 + (t.tm_mon + 1) * 100 + t.tm_mday;
+
     bool need_hol = false;
     {
         std::lock_guard<std::mutex> lock(_mtx);
-        need_hol = _holiday_auto && (_fetched_day != daykey || _fetched_holiday.isEmpty());
+        need_hol = _holiday_auto && _fetched_day != daykey;
     }
     if (need_hol){
         String fetched = _fetch_holiday(t);
         std::lock_guard<std::mutex> lock(_mtx);
-        if (fetched.length()){
-            _fetched_holiday = fetched;
-            _fetched_day = daykey;
-        } else if (_fetched_day != daykey){
-            _fetched_holiday = "";
-            _fetched_day = daykey;
-        }
+        _fetched_holiday = fetched;
+        _fetched_day = daykey;   // remember the attempt (even empty/failed) until tomorrow
     }
 
     bool need_w = false;
     {
         std::lock_guard<std::mutex> lock(_mtx);
-        need_w = !_w_valid || (uint32_t)now - _w_last >= 900u;
+        need_w = _w_last == 0 || (uint32_t)now - _w_last >= 900u;
     }
     if (need_w){
         _fetch_weather(); // on failure keeps the last good snapshot, if any
         std::lock_guard<std::mutex> lock(_mtx);
-        _w_last = (uint32_t)now;
+        _w_last = (uint32_t)now; // back off even on failure to avoid retry storm
     }
 
-    setInterval(300000UL); // wake every 5 min; actual weather refresh ~15 min
+    _fetch_busy = false;
+    vTaskDelete(nullptr);
 }
 
 void CalendarModule::_draw(LedFB_GFX* gfx){
