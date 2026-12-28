@@ -1,5 +1,14 @@
 # Change Log
 
+## 4.2.80
+ - Calendar Lunar Clock bottom row fine-tuned:
+   - sunrise icon moved 3 px left, sunrise time 2 px left;
+   - day-length cell borders (vertical separators) moved 2 px left;
+   - day-length sun and blue/yellow 24h bar moved 1 px left;
+   - sunset icon moved 1 px left, sunset time 1 px right;
+   - sunrise and sunset times moved 2 px lower (y=49);
+   - labels and day-length value re-centered for the shifted cells.
+
 ## 4.2.79
  - Weather clock: degree dots moved to the right of the last digit's ink
    (one-pixel gap) so they no longer merge with digits in any temperature
