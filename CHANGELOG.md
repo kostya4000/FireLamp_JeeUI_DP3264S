@@ -1,5 +1,16 @@
 # Change Log
 
+## 4.2.85
+ - PixelClock **Cycle All Styles** (`style=9`): the rotation no longer restarts
+   from the first style after the PixelClock overlay was hidden by a solo
+   screen (Calendar / Lunar Clock / Weather clock). The `renderCycle()` code
+   treated any rendering gap longer than 2 s as a config change and reset the
+   style index and timer; now it re-parses/restarts only when the cycle config
+   or `cycle_seconds` actually changes. Current style and elapsed time are
+   preserved across periodic popups, so the cycle continues from where it
+   stopped.
+ - README notes this behavior in the Cycle All Styles description.
+
 ## 4.2.84
  - Periodic display interval for **Weather clock** and **Calendar** modules
    extended from 1–5 to **1–10 minutes** (module config clamps, shared

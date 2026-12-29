@@ -32,12 +32,15 @@ void renderCycle() {
     static uint16_t lastSeconds = 0;
     static CycleEntry entries[CYCLE_COUNT];
     static unsigned index = 0;
-    static uint32_t started = 0, lastRendered = 0;
+    static uint32_t started = 0;
     uint32_t now = millis();
     uint16_t cycleSec = settings.cycleSeconds;
     if (cycleSec < 5) cycleSec = 5;
 
-    if (strcmp(previous, settings.cycleConfig) || lastSeconds != cycleSec || now - lastRendered > 2000) {
+    // Parse/restart only when the rotation settings really change. Rendering
+    // pauses while a solo screen (Calendar/WeatherClock) is shown; the current
+    // style index and elapsed time must survive those gaps.
+    if (strcmp(previous, settings.cycleConfig) || lastSeconds != cycleSec) {
         if (!parseCycleConfig(settings.cycleConfig, entries))
             parseCycleConfig(CYCLE_DEFAULT, entries);
         strlcpy(previous, settings.cycleConfig, sizeof(previous));
@@ -45,7 +48,6 @@ void renderCycle() {
         index = 0;
         started = now;
     }
-    lastRendered = now;
 
     if (entries[index].seconds && now - started >= (uint32_t)cycleSec * 1000UL) {
         index = (index + 1) % CYCLE_COUNT;
