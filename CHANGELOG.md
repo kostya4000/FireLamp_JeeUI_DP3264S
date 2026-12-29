@@ -1,5 +1,17 @@
 # Change Log
 
+## 4.2.86
+ - Added **RSS-лента** module (`rss`, `/rss.json`): up to 3 HTTP RSS feed
+   URLs, refresh interval 1–1440 minutes. Item `<title>` headlines from all
+   configured feeds (combined with ` | `, capped at ~280 chars) are sent to
+   the active Text Scroller overlay (`txtscroll`, first stream) and refreshed
+   periodically. Network fetching runs in a separate background task
+   (response read capped to 16 KiB), so the main loop and clock are not
+   blocked. Note: the platform HTTPClient is built without TLS, so only HTTP
+   feed URLs are supported. Module added to the WebUI Modules list/settings
+   page, backup/import file list and `/rss.json` config.
+ - README describes RSS module configuration and usage.
+
 ## 4.2.85
  - PixelClock **Cycle All Styles** (`style=9`): the rotation no longer restarts
    from the first style after the PixelClock overlay was hidden by a solo
