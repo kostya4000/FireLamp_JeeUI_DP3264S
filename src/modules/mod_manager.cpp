@@ -429,7 +429,7 @@ void ModuleManager::_autoShowLoad(){
       if (!c.isNull()){
         int iv = c["auto_interval"] | 3;
         if (iv < 1) iv = 1;
-        if (iv > 5) iv = 5;
+        if (iv > 10) iv = 10;
         interval = iv;
         int dv = c["auto_duration"] | 0;
         if (dv < 0) dv = 0;
@@ -449,8 +449,49 @@ void ModuleManager::_autoShowLoad(){
   }
 }
 
+void ModuleManager::_queueCmd(const char* label, int32_t action, int32_t param){
+  std::lock_guard<std::mutex> lock(_pending_mtx);
+  _pendingCmds.push_back({label, action, param});
+}
+
+void ModuleManager::_processPendingCmds(){
+  std::vector<PendingCmd> cmds;
+  {
+    std::lock_guard<std::mutex> lock(_pending_mtx);
+    cmds.swap(_pendingCmds);
+  }
+  for (const auto& c : cmds){
+    switch (c.action){
+      case 3: { // calendar mode select
+        GenericModule* p = _findModule(T_calendar);
+        if (!p){ _spawn(T_calendar, false); p = _findModule(T_calendar); }
+        if (p) static_cast<CalendarModule*>(p)->setMode((uint8_t)c.param);
+        break;
+      }
+      case 4: // clock preset
+        if (c.param == -1) switchPreset(T_clock, random(profilesAvailable(T_clock)));
+        else switchPreset(T_clock, c.param);
+        break;
+      case 5: // txtscroll preset
+        if (c.param == -1) switchPreset(T_txtscroll, random(profilesAvailable(T_txtscroll)));
+        else switchPreset(T_txtscroll, c.param);
+        break;
+      default: {
+        int32_t a = c.action;
+        _moduleCmd(c.label, &a);
+        break;
+      }
+    }
+  }
+}
+
 void ModuleManager::_autoShowTick(){
+  _processPendingCmds();
   unsigned long now = millis();
+
+  // Phase 1: handle manual overrides and stop popups whose time is up first.
+  // This guarantees the old solo overlay is detached before a new one may
+  // attach in the same tick.
   for (auto &s : _autoShow){
     if (!s.durationMs) continue;
     // Manually enabled (UI, OmniCron) — keep it on, do not auto-hide.
@@ -459,15 +500,23 @@ void ModuleManager::_autoShowTick(){
       s.nextMs = now + s.intervalMs;
       continue;
     }
-    if (s.shown){
-      if ((long)(now - s.hideMs) >= 0){
-        GenericModule* p = _findModule(s.label);
-        if (p) p->stop();
-        s.shown = false;
-        s.nextMs = now + s.intervalMs;
-      }
-      continue;
+    if (s.shown && (long)(now - s.hideMs) >= 0){
+      GenericModule* p = _findModule(s.label);
+      if (p) p->stop();
+      s.shown = false;
+      s.nextMs = now + s.intervalMs;
     }
+  }
+
+  // Phase 2: start at most one popup per tick and never while another auto
+  // popup is already on screen.
+  bool any_shown = false;
+  for (auto &s : _autoShow)
+    if (s.shown) { any_shown = true; break; }
+  if (any_shown) return;
+
+  for (auto &s : _autoShow){
+    if (!s.durationMs || s.shown || getModuleStatus(s.label)) continue;
     if ((long)(now - s.nextMs) >= 0){
       GenericModule* p = _findModule(s.label);
       if (!p){
@@ -478,6 +527,12 @@ void ModuleManager::_autoShowTick(){
         p->start();
         s.shown = true;
         s.hideMs = now + s.durationMs;
+        // A module that was due in the same tick is postponed one interval so
+        // two solo screens never start back-to-back.
+        for (auto &o : _autoShow)
+          if (&o != &s && o.durationMs && !o.shown && (long)(now - o.nextMs) >= 0)
+            o.nextMs = now + o.intervalMs;
+        break;
       }
     }
   }
@@ -811,59 +866,27 @@ void ModuleManager::_moduleCmd(const char* label, void* data){
 }
 
 void ModuleManager::_cmdEventHandler(esp_event_base_t base, int32_t id, void* data){
+  int32_t val = data ? *reinterpret_cast<int32_t*>(data) : 0;
   switch (static_cast<evt::lamp_t>(id)){
-    // Preset control
-    case evt::lamp_t::modClk :
-      _moduleCmd(T_clock, data);
+    case evt::lamp_t::modClk : _queueCmd(T_clock, val); break;
+    case evt::lamp_t::modClkPreset : _queueCmd(T_clock, 4, val); break;
+    case evt::lamp_t::modTxtScroller : _queueCmd(T_txtscroll, val); break;
+    case evt::lamp_t::modTxtScrollerPreset : _queueCmd(T_txtscroll, 5, val); break;
+    case evt::lamp_t::modWeatherClock : _queueCmd(T_weatherclock, val); break;
+    case evt::lamp_t::modCalendar : _queueCmd(T_calendar, val); break;
+    case evt::lamp_t::modFlipClock : _queueCmd(T_flipclock, val); break;
+    case evt::lamp_t::modTetrisClock : _queueCmd(T_tetrisclock, val); break;
+    case evt::lamp_t::modPixelClock : _queueCmd(T_pixelclock, val); break;
+    case evt::lamp_t::modMqttSensors : _queueCmd(T_mqttsensors, val); break;
+    case evt::lamp_t::modNowPlaying : _queueCmd(T_nowplaying, val); break;
+    case evt::lamp_t::modEqualizer : _queueCmd(T_equalizer, val); break;
+    case evt::lamp_t::modWeather : _queueCmd(T_weather, val); break;
+    case evt::lamp_t::modSensors : _queueCmd(T_sensors, val); break;
+    case evt::lamp_t::modNarodmon : _queueCmd(T_narodmon, val); break;
+    case evt::lamp_t::modAlarmClock : _queueCmd(T_alrmclock, val); break;
+    case evt::lamp_t::modCalendarMode :
+      if (val >= 0 && val <= 1) _queueCmd(T_calendar, 3, val);
       break;
-
-    case evt::lamp_t::modClkPreset : {
-      int idx = *reinterpret_cast<int*>(data);
-      if (idx == -1)
-        switchPreset(T_clock, random(profilesAvailable(T_clock)));
-      else
-        switchPreset(T_clock, idx);
-      break;
-    }
-
-    case evt::lamp_t::modTxtScroller :
-      _moduleCmd(T_txtscroll, data);
-      break;
-
-    case evt::lamp_t::modTxtScrollerPreset : {
-      int idx = *reinterpret_cast<int*>(data);
-      if (idx == -1)
-        switchPreset(T_txtscroll, random(profilesAvailable(T_txtscroll)));
-      else
-        switchPreset(T_txtscroll, idx);
-      break;
-    }
-
-    case evt::lamp_t::modWeatherClock : _moduleCmd(T_weatherclock, data); break;
-    case evt::lamp_t::modCalendar : _moduleCmd(T_calendar, data); break;
-    case evt::lamp_t::modFlipClock : _moduleCmd(T_flipclock, data); break;
-    case evt::lamp_t::modTetrisClock : _moduleCmd(T_tetrisclock, data); break;
-    case evt::lamp_t::modPixelClock : _moduleCmd(T_pixelclock, data); break;
-    case evt::lamp_t::modMqttSensors : _moduleCmd(T_mqttsensors, data); break;
-    case evt::lamp_t::modNowPlaying : _moduleCmd(T_nowplaying, data); break;
-    case evt::lamp_t::modEqualizer : _moduleCmd(T_equalizer, data); break;
-    case evt::lamp_t::modWeather : _moduleCmd(T_weather, data); break;
-    case evt::lamp_t::modSensors : _moduleCmd(T_sensors, data); break;
-    case evt::lamp_t::modNarodmon : _moduleCmd(T_narodmon, data); break;
-    case evt::lamp_t::modAlarmClock : _moduleCmd(T_alrmclock, data); break;
-
-    case evt::lamp_t::modCalendarMode : {
-      int32_t mode = data ? *reinterpret_cast<int32_t*>(data) : 0;
-      if (mode < 0 || mode > 1) break;
-      GenericModule* p = _findModule(T_calendar);
-      if (!p){
-        _spawn(T_calendar, false);
-        p = _findModule(T_calendar);
-      }
-      if (p)
-        static_cast<CalendarModule*>(p)->setMode((uint8_t)mode);
-      break;
-    }
     default:;
   }
 }

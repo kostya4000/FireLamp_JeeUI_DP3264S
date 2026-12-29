@@ -71,7 +71,7 @@ void WeatherClockModule::load_cfg(JsonVariantConst cfg) {
 
     int ai = cfg["auto_interval"] | (int)_auto_interval;
     if (ai < 1) ai = 1;
-    if (ai > 5) ai = 5;
+    if (ai > 10) ai = 10;
     _auto_interval = (uint8_t)ai;
     int ad = cfg["auto_duration"] | (int)_auto_duration;
     if (ad < 0) ad = 0;

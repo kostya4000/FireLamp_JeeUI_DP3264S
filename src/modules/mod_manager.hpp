@@ -43,6 +43,7 @@
 #include "evtloop.h"
 #include "char_const.h"
 #include <mutex>
+#include <vector>
 
 #define MAX_NUM_OF_PROFILES 12
 
@@ -420,6 +421,18 @@ private:
     void _autoShowLoad();
     void _autoShowTick();
     AutoShowState* _autoShowFind(const char* label);
+
+    // OmniCron (event-loop task) commands are queued and executed in the
+    // main loop task, where TaskScheduler/module lists are safe to modify.
+    struct PendingCmd {
+        const char* label;
+        int32_t action;
+        int32_t param;
+    };
+    std::mutex _pending_mtx;
+    std::vector<PendingCmd> _pendingCmds;
+    void _queueCmd(const char* label, int32_t action, int32_t param = 0);
+    void _processPendingCmds();
 
     // command events handler
     void _cmdEventHandler(esp_event_base_t base, int32_t id, void* data);

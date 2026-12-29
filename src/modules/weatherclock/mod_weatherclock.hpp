@@ -17,7 +17,7 @@ class WeatherClockModule : public GenericModule {
     bool _weather_enabled{true};
     bool _weather_use_fahrenheit{false};
     uint8_t _weather_layout{0}; // 0..WEATHER_LAYOUT_MAX
-    uint8_t _auto_interval{3};  // periodic popup interval, minutes 1..5
+    uint8_t _auto_interval{3};  // periodic popup interval, minutes 1..10
     uint8_t _auto_duration{0};  // popup duration, seconds 0..60 (0 = disabled)
 
     std::mutex _mtx;

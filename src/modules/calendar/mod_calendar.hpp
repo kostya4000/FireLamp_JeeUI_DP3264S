@@ -27,7 +27,7 @@ class CalendarModule : public GenericModule, public Task {
     uint8_t _lunar_scene{0};   // 0 = moon+clouds, 1 = sunrise, 2 = sunset, 3 = auto
     float _lat{55.75f};        // observer latitude for sun times
     float _lon{37.62f};        // observer longitude (east positive)
-    uint8_t _auto_interval{3};  // periodic popup interval, minutes 1..5
+    uint8_t _auto_interval{3};  // periodic popup interval, minutes 1..10
     uint8_t _auto_duration{0};  // popup duration, seconds 0..60 (0 = disabled)
 
     std::mutex _mtx;

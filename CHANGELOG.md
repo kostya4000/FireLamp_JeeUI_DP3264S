@@ -1,5 +1,21 @@
 # Change Log
 
+## 4.2.84
+ - Periodic display interval for **Weather clock** and **Calendar** modules
+   extended from 1–5 to **1–10 minutes** (module config clamps, shared
+   auto-show loader, WebUI fields).
+ - Auto popup scheduler (Weather clock / Calendar / Lunar) hardened for two
+   modules: hides are processed before starts in a tick, at most one solo
+   popup is started per tick, and no popup starts while another auto popup is
+   still on screen; a second module due in the same tick is postponed by its
+   interval. Removes overlapping/handoff races between two solo overlays when
+   schedules with different intervals meet.
+ - OmniCron module commands (Weather clock / Calendar / Lunar and other
+   screen modules, presets) are now queued from the event-loop task and
+   executed in the main loop task, avoiding TaskScheduler/module-list races;
+   README documents non-overlapping 4-rule schedule for weather 2 min/15 s +
+   Lunar Clock 3 min/15 s and recommends `module=1/0` instead of `show=...`.
+
 ## 4.2.83
  - OmniCron: fixed web/UI freeze and stopped clock seconds when saving task
    settings. The bundled CronoS library called FreeRTOS timer APIs with
