@@ -45,6 +45,7 @@ static volatile unsigned long waitFromMs = 0;
 static volatile unsigned long waitMs = 0;
 static std::mutex weatherCfgMutex;
 
+
 // Weather service profile loaded from /weather.json.
 static bool _cfgLoaded = false;
 static bool _apiOk = false;
@@ -252,12 +253,15 @@ static bool httpGetJson(const String& url, JsonDocument& doc, JsonDocument* filt
     http.end();
     return false;
   }
+  // HTTPClient's raw stream keeps chunked transfer framing (Cloudflare/githack
+  // answers with Transfer-Encoding: chunked), so decode via getString() first.
+  String payload = http.getString();
+  http.end();
   DeserializationError err;
   if (filter)
-    err = deserializeJson(doc, *http.getStreamPtr(), DeserializationOption::Filter(*filter));
+    err = deserializeJson(doc, payload, DeserializationOption::Filter(*filter));
   else
-    err = deserializeJson(doc, *http.getStreamPtr());
-  http.end();
+    err = deserializeJson(doc, payload);
   if (err) {
     LOGW(T_Main, printf, "Weather JSON error: %s\n", err.c_str());
     return false;
@@ -744,7 +748,8 @@ static bool weatherServiceNearestId(float lat, float lon, const String& branch, 
     http.end();
     return false;
   }
-  WiFiClient* stream = http.getStreamPtr();
+  String body = http.getString();
+  http.end();
   char buf[96];
   size_t len = 0;
   float best = 1e9f;
@@ -771,28 +776,12 @@ static bool weatherServiceNearestId(float lat, float lon, const String& branch, 
     }
     len = 0;
   };
-  uint8_t chunk[128];
-  unsigned long deadline = millis() + 12000UL;
-  while (millis() < deadline) {
-    int avail = stream->available();
-    if (avail > 0) {
-      int n = stream->readBytes(chunk, avail > (int)sizeof(chunk) ? (int)sizeof(chunk) : avail);
-      for (int i = 0; i < n; ++i) {
-        char c = (char)chunk[i];
-        if (c == '\n') {
-          takeLine();
-        } else if (len < sizeof(buf) - 1) {
-          buf[len++] = c;
-        }
-      }
-    } else if (!stream->connected()) {
-      break;
-    } else {
-      delay(2);
-    }
+  for (size_t i = 0; i < body.length(); ++i) {
+    char c = body[i];
+    if (c == '\n') takeLine();
+    else if (len < sizeof(buf) - 1) buf[len++] = c;
   }
   takeLine();
-  http.end();
   if (best > 120.0f || !bestId.length()) return false;
   outId = bestId;
   return true;
@@ -856,13 +845,18 @@ static bool fetchWeatherServiceById(WeatherData& d, WeatherConfig& cfg, const St
 
 static bool fetchWeatherService(WeatherData& d, WeatherConfig& cfg) {
   String id = cfg.city.length() ? weatherCitySlug(cfg.city) : String();
-  for (int back = 0; back < 3; ++back) {
+  String nearId;
+  // GitHub schedules can be delayed for hours; probe up to 12 half-hour slots
+  // (6 h) and remember the nearest city once a branch resolves it.
+  for (int back = 0; back < 12; ++back) {
     String branch = weatherServiceBranch(back);
     if (!branch.length()) return false;
     if (id.length() && fetchWeatherServiceById(d, cfg, id, branch)) return true;
     if (cfg.hasCoords()) {
-      String nearId;
-      if (weatherServiceNearestId(cfg.lat, cfg.lon, branch, nearId) && nearId != id &&
+      if (!nearId.length() && weatherServiceNearestId(cfg.lat, cfg.lon, branch, nearId)) {
+        // resolved on this branch
+      }
+      if (nearId.length() && nearId != id &&
           fetchWeatherServiceById(d, cfg, nearId, branch))
         return true;
     }

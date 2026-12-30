@@ -1,3 +1,17 @@
+## 4.2.88
+ - Fixed weather_service JSON parsing: `rawcdn.githack.com` (Cloudflare) returns
+   `Transfer-Encoding: chunked`, and reading `HTTPClient::getStreamPtr()`
+   directly fed chunk-size lines to ArduinoJson (parsed as a number, so the
+   provider always failed). `httpGetJson()` now decodes the response through
+   `HTTPClient::getString()` before parsing; the `nearest.json` coordinate
+   index is read the same way, which also removes its 12-second stream wait.
+ - weather_service branch lookup now probes up to 12 half-hour UTC slots
+   (6 hours) because GitHub scheduled workflow runs can be delayed by hours;
+   once a coordinates-resolved city id is found it is reused for older slots.
+ - Verified on the lamp: with OpenWeatherMap disabled, WeatherClock fetched
+   weather_service (provider 1, Исток → Арамиль) in ~4 s instead of staying on
+   «Загрузка погоды...»; OpenWeatherMap restored as the primary provider.
+
 ## 4.2.87
  - Removed the RSS feed module added in v4.2.86 (reverted commit `43813dfa`):
    `src/modules/rss`, `T_rss`, the WebUI RSS page/module entry and `/rss.json`
