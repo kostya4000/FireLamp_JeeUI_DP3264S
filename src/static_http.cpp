@@ -151,7 +151,7 @@ static void mk_response(embedded_data_t obj, AsyncWebServerRequest* req){
 // ---------------------------------------------------------------------------
 static const char* const kModCfgFiles[] = {
   "/modules.json", "/clock.json", "/weather.json", "/txtscroll.json",
-  "/sensors.json", "/omnicron.json", "/narodmon.json", "/rss.json"
+  "/sensors.json", "/omnicron.json", "/narodmon.json"
 };
 // System config needed by sensors/modules and effect list metadata.
 static const char* const kSysCfgFiles[] = {
@@ -165,7 +165,7 @@ static const char* const kEffLabels[] = {
 static const char* const kModLabels[] = {
   "alrmclock", "clock", "flipclock", "calendar", "tetrisclock", "mqttsensors", "nowplaying",
   "equalizer", "pixelclock", "weatherclock", "narodmon", "omnicron",
-  "txtscroll", "weather", "sensors", "rss"
+  "txtscroll", "weather", "sensors"
 };
 
 static bool modcfg_file_allowed(const char* path) {

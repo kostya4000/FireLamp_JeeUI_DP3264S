@@ -156,7 +156,6 @@ static constexpr const char* T_mqttsensors = "mqttsensors"; // LABEL MQTT sensor
 static constexpr const char* T_nowplaying = "nowplaying";   // LABEL Now Playing (HA media_player) overlay
 static constexpr const char* T_equalizer = "equalizer";     // LABEL I2S microphone equalizer overlay
 static constexpr const char* T_narodmon = "narodmon";               // NarodMon source
-static constexpr const char* T_rss = "rss";                         // RSS news feed to text scroller
 static constexpr const char* T_omnicron = "omnicron";               // CronoS scheduler
 static constexpr const char* T_sensors = "sensors";                 // LABEL Sensor's manager module
 static constexpr const char* T_txtscroll = "txtscroll";             // LABEL Text Scroller module

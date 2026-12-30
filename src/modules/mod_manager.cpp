@@ -60,7 +60,6 @@
 #include "omnicron/omnicron.hpp"
 #include "mod_textq.hpp"
 #include "weather/weather.hpp"
-#include "rss/mod_rss.hpp"
 #include "weatherclock/mod_weatherclock.hpp"
 #include "sensors/sensors.hpp"
 
@@ -68,7 +67,7 @@
 
 
 // array with all available module names (labels) we can run
-static constexpr std::array<const char*, 16> wdg_list = {
+static constexpr std::array<const char*, 15> wdg_list = {
   T_alrmclock,
   T_clock,
   T_flipclock,
@@ -80,7 +79,6 @@ static constexpr std::array<const char*, 16> wdg_list = {
   T_pixelclock,
   T_weatherclock,
   T_narodmon,
-  T_rss,
   T_omnicron,
   T_txtscroll,
   T_weather,
@@ -704,8 +702,6 @@ void ModuleManager::_spawn(const char* label, bool activate){
     w = std::make_unique<ModWeatherSource>();
   } else if(std::string_view(label).compare(T_narodmon) == 0){
     w = std::make_unique<ModNarodMonSource>();
-  } else if(std::string_view(label).compare(T_rss) == 0){
-    w = std::make_unique<ModRSSSource>();
   } else if(std::string_view(label).compare(T_sensors) == 0){
     w = std::make_unique<SensorManager>();
   } else
