@@ -58,7 +58,7 @@ class ModWeatherSource : public GenericModuleProfiles, public Task {
   struct WeatherCfg {
     String apikey;
     uint32_t city_id, refresh; // ms
-    String city;             // fallback location for Open-Meteo / wttr.in
+    String city;             // fallback location for weather_service / Open-Meteo
     float lat{0.0f}, lon{0.0f};
     bool retry{false};
   };

@@ -1,3 +1,24 @@
+## 4.2.87
+ - Removed the RSS feed module added in v4.2.86 (reverted commit `43813dfa`):
+   `src/modules/rss`, `T_rss`, the WebUI RSS page/module entry and `/rss.json`
+   from module export/import and static HTTP config list are gone, returning
+   the code to the v4.2.85 state (calendar holiday RSS stays).
+ - Weather provider chain is now **OpenWeatherMap → weather_service →
+   Open-Meteo** (wttr.in removed). The new second provider reads static JSON
+   from **https://github.com/kostya4000/weather_service** (`api/v1/weather/
+   <id>.json`: current conditions, today min/max and tomorrow forecast, WMO
+   codes). Since the platform HTTP client has no TLS, data is fetched over
+   plain HTTP from the service's per-half-hour branch mirrors
+   (`rawcdn.githack.com/.../weather-data-YYYYMMDDHHMM/api/v1/...`, since
+   githack caches paths immutably; firmware tries current + 2 previous UTC
+   slots); the service workflow now publishes those branches plus
+   `weather-data` and a compact `nearest.json` coordinate index.
+   Firmware transliterates the configured Russian city name to the service's
+   city id and, when no matching city file exists, resolves the nearest city
+   to the saved `lat`/`lon` (up to 120 km), e.g. Исток → Арамиль.
+   `WeatherData.provider` ids are 0 OpenWeatherMap, 1 weather_service,
+   2 Open-Meteo; WebUI labels and README updated.
+
 # Change Log
 
 ## 4.2.85

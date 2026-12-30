@@ -2,10 +2,11 @@
  * AnimatedPixelClock - Weather Module
  *
  * Fetches weather in a short-lived FreeRTOS task on core 0. Provider chain:
- * OpenWeatherMap (when API key + city id are configured) -> Open-Meteo ->
- * wttr.in. Location fallback fields (lat/lon/city) can be entered in WebUI or
- * are learned automatically from a successful OpenWeatherMap response and
- * stored back into /weather.json.
+ * OpenWeatherMap (when API key + city id are configured) -> weather_service
+ * (static JSON by city slug or nearest city by coordinates) -> Open-Meteo.
+ * Location fallback fields (lat/lon/city) can be entered in WebUI or are
+ * learned automatically from a successful OpenWeatherMap response and stored
+ * back into /weather.json.
  *
  * Results are copied into `published` under a spinlock; the render loop takes
  * snapshots via getWeather().
@@ -158,21 +159,6 @@ static bool parseYmd(const char* s, struct tm& t) {
   return true;
 }
 
-static bool parseWttr12(const char* s, int& minutesOut, char out[6]) {
-  int h = 0, m = 0;
-  char ap[4] = {0};
-  minutesOut = -1;
-  strcpy(out, "--:--");
-  if (!s || sscanf(s, "%d:%d %3s", &h, &m, ap) != 3) return false;
-  bool pm = (ap[0] == 'P' || ap[0] == 'p');
-  if (h == 12) h = 0;
-  if (pm) h += 12;
-  if (h < 0 || h > 23 || m < 0 || m > 59) return false;
-  minutesOut = h * 60 + m;
-  snprintf(out, 6, "%02d:%02d", h, m);
-  return true;
-}
-
 static const char* wmoDescRu(int code) {
   if (code == 0) return "ясно";
   if (code <= 2) return "малооблачно";
@@ -221,24 +207,6 @@ static int owmToWmo(int id) {
   if (id == 800) return 0;
   if (id == 801) return 1;
   if (id == 802) return 2;
-  return 3;
-}
-
-// WorldWeatherOnline (wttr.in) weatherCode -> WMO weather code.
-static int wwoToWmo(int c) {
-  if (c == 113) return 0;
-  if (c == 116) return 1;
-  if (c == 119 || c == 122) return 3;
-  if (c == 143 || c == 248 || c == 260) return 45;
-  if (c == 200 || c == 386 || c == 389 || c == 392 || c == 395) return 95;
-  if (c == 185 || c == 263 || c == 266 || c == 281 || c == 284) return 53;
-  if (c == 293 || c == 296 || c == 176 || c == 353) return 61;
-  if (c == 299 || c == 302 || c == 356) return 63;
-  if (c == 305 || c == 308 || c == 359) return 65;
-  if (c == 311 || c == 314 || c == 317 || c == 320 || c == 350 ||
-      c == 362 || c == 365 || c == 374 || c == 377 || c == 182) return 66;
-  if (c == 227 || c == 230 || (c >= 323 && c <= 338) ||
-      c == 368 || c == 371 || c == 179) return 71;
   return 3;
 }
 
@@ -606,7 +574,7 @@ static bool fetchOpenMeteo(WeatherData& d, WeatherConfig& cfg) {
   JsonObject cur = doc["current"];
   if (cur.isNull() || cur["temperature_2m"].isNull()) return false;
 
-  d.provider = 1;
+  d.provider = 2;
   d.weatherCode = jint(cur["weather_code"]);
   d.tempC = jnum(cur["temperature_2m"]);
   d.tempMinC = d.tempC;
@@ -685,176 +653,235 @@ static bool fetchOpenMeteo(WeatherData& d, WeatherConfig& cfg) {
   return true;
 }
 
-// ---- wttr.in --------------------------------------------------------------
+// ---- weather_service ------------------------------------------------------
+// Static JSON service: https://github.com/kostya4000/weather_service
+// The weather-data branch mirrors the built files for plain-HTTP clients.
 
-static bool fetchWttr(WeatherData& d, WeatherConfig& cfg) {
-  String loc;
-  if (cfg.hasCoords())
-    loc = String(cfg.lat, 4) + "," + String(cfg.lon, 4);
-  else if (cfg.city.length())
-    loc = urlEncode(cfg.city);
-  else
+#define WEATHER_SERVICE_BASE "http://rawcdn.githack.com/kostya4000/weather_service/"
+
+// rawcdn.githack.com caches every URL path as immutable, so the service
+// workflow publishes each half-hourly build to its own branch
+// weather-data-YYYYMMDDHHMM (UTC). Current slot + two previous slots cover
+// workflow delay; without valid time the provider is skipped.
+static String weatherServiceBranch(int backSlots) {
+  time_t now = time(nullptr);
+  if (now < 1700000000) return String();
+  now -= now % 1800;
+  now -= (time_t)backSlots * 1800;
+  struct tm t;
+  gmtime_r(&now, &t);
+  char b[40];
+  snprintf(b, sizeof(b), "weather-data-%04d%02d%02d%02d%02d",
+           t.tm_year + 1900, t.tm_mon + 1, t.tm_mday, t.tm_hour, t.tm_min);
+  return String(b);
+}
+
+static String weatherServiceUrl(const String& branch, const String& path) {
+  return String(WEATHER_SERVICE_BASE) + branch + "/api/v1/" + path;
+}
+
+// Transliterate a Cyrillic city name to the stable Latin city id used by the
+// service (same rules as scripts/prepare_cities.py: а->a, ж->zh, й->y, ...).
+static String weatherCitySlug(const String& city) {
+  static const char* const tr[32] = {
+    "a", "b", "v", "g", "d", "e", "zh", "z", "i", "y", "k", "l", "m", "n",
+    "o", "p", "r", "s", "t", "u", "f", "kh", "ts", "ch", "sh", "sch", "", "y",
+    "", "e", "yu", "ya"
+  };
+  String out;
+  out.reserve(city.length() + 8);
+  const uint8_t* p = (const uint8_t*)city.c_str();
+  size_t n = city.length();
+  bool dash = false;
+  for (size_t i = 0; i < n;) {
+    uint8_t c = p[i];
+    if (c < 0x80) {
+      if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z')) {
+        out += (char)c;
+        dash = false;
+      } else if (c >= 'A' && c <= 'Z') {
+        out += (char)(c - 'A' + 'a');
+        dash = false;
+      } else if (c == ' ' || c == '-' || c == '_') {
+        if (out.length() && !dash) { out += '-'; dash = true; }
+      }
+      ++i;
+    } else if ((c == 0xD0 || c == 0xD1) && i + 1 < n) {
+      uint8_t c2 = p[i + 1];
+      uint32_t cp = 0;
+      if (c == 0xD0 && c2 >= 0x90 && c2 <= 0xBF) cp = 0x0410 + (c2 - 0x90);
+      else if (c == 0xD0 && c2 >= 0x80 && c2 <= 0x8F) cp = 0x0400 + (c2 - 0x80);
+      else if (c == 0xD1 && c2 >= 0x80 && c2 <= 0x8F) cp = 0x0440 + (c2 - 0x80);
+      else if (c == 0xD1 && c2 >= 0x90 && c2 <= 0x9F) cp = 0x0450 + (c2 - 0x90);
+      if (cp >= 0x0410 && cp <= 0x042F) cp += 0x20;
+      else if (cp == 0x0401) cp = 0x0451;
+      if (cp == 0x0451) {
+        out += 'e';
+        dash = false;
+      } else if (cp >= 0x0430 && cp <= 0x044F) {
+        out += tr[cp - 0x0430];
+        dash = false;
+      }
+      i += 2;
+    } else {
+      ++i;
+    }
+  }
+  while (out.length() && out[out.length() - 1] == '-') out.remove(out.length() - 1);
+  return out;
+}
+
+// Stream api/v1/nearest.json (JSON strings "lat,lon,id") and pick the city closest
+// to cfg coordinates, so non-city locations (e.g. Исток) still resolve.
+static bool weatherServiceNearestId(float lat, float lon, const String& branch, String& outId) {
+  String url = weatherServiceUrl(branch, "nearest.json");
+  HTTPClient http;
+  http.setTimeout(8000);
+  if (!http.begin(url)) return false;
+  int code = http.GET();
+  if (code != HTTP_CODE_OK) {
+    LOGW(T_Main, printf, "Weather service index HTTP %d\n", code);
+    http.end();
     return false;
+  }
+  WiFiClient* stream = http.getStreamPtr();
+  char buf[96];
+  size_t len = 0;
+  float best = 1e9f;
+  String bestId;
+  auto takeLine = [&]() {
+    if (!len) return;
+    buf[len] = 0;
+    float clat = 0.0f, clon = 0.0f;
+    char cid[64];
+    char* q1 = strchr(buf, '"');
+    if (q1) {
+      char* q2 = strchr(q1 + 1, '"');
+      if (q2) *q2 = 0;
+    }
+    const char* rec = q1 ? q1 + 1 : buf;
+    if (sscanf(rec, "%f,%f,%63[^\r\n]", &clat, &clon, cid) == 3) {
+      float dlat = clat - lat;
+      float dlon = (clon - lon) * cosf(lat * 0.0174532925f);
+      float dist = sqrtf(dlat * dlat + dlon * dlon) * 111.32f;
+      if (dist < best) {
+        best = dist;
+        bestId = cid;
+      }
+    }
+    len = 0;
+  };
+  uint8_t chunk[128];
+  unsigned long deadline = millis() + 12000UL;
+  while (millis() < deadline) {
+    int avail = stream->available();
+    if (avail > 0) {
+      int n = stream->readBytes(chunk, avail > (int)sizeof(chunk) ? (int)sizeof(chunk) : avail);
+      for (int i = 0; i < n; ++i) {
+        char c = (char)chunk[i];
+        if (c == '\n') {
+          takeLine();
+        } else if (len < sizeof(buf) - 1) {
+          buf[len++] = c;
+        }
+      }
+    } else if (!stream->connected()) {
+      break;
+    } else {
+      delay(2);
+    }
+  }
+  takeLine();
+  http.end();
+  if (best > 120.0f || !bestId.length()) return false;
+  outId = bestId;
+  return true;
+}
 
-  String url = String("http://wttr.in/") + loc + "?format=j1&lang=ru";
-
+static bool fetchWeatherServiceById(WeatherData& d, WeatherConfig& cfg, const String& id,
+                                    const String& branch) {
+  String url = weatherServiceUrl(branch, "weather/" + id + ".json");
   JsonDocument filt;
   {
     JsonObject f = filt.to<JsonObject>();
-    f["nearest_area"][0]["areaName"][0]["value"] = true;
-    f["current_condition"][0]["temp_C"] = true;
-    f["current_condition"][0]["humidity"] = true;
-    f["current_condition"][0]["windspeedKmph"] = true;
-    f["current_condition"][0]["winddirDegree"] = true;
-    f["current_condition"][0]["weatherCode"] = true;
-    f["current_condition"][0]["lang_ru"][0]["value"] = true;
-    f["weather"][0]["date"] = true;
-    f["weather"][0]["maxtempC"] = true;
-    f["weather"][0]["mintempC"] = true;
-    f["weather"][0]["astronomy"][0]["sunrise"] = true;
-    f["weather"][0]["astronomy"][0]["sunset"] = true;
-    f["weather"][0]["hourly"][0]["time"] = true;
-    f["weather"][0]["hourly"][0]["tempC"] = true;
-    f["weather"][0]["hourly"][0]["weatherCode"] = true;
-    f["weather"][0]["hourly"][0]["chanceofrain"] = true;
+    f["city"] = true;
+    f["current"]["temperature"] = true;
+    f["current"]["humidity"] = true;
+    f["current"]["wind"] = true;
+    f["current"]["weather_code"] = true;
+    f["today"]["temperature_min"] = true;
+    f["today"]["temperature_max"] = true;
+    f["tomorrow"]["date"] = true;
+    f["tomorrow"]["temperature_min"] = true;
+    f["tomorrow"]["temperature_max"] = true;
+    f["tomorrow"]["precipitation_probability"] = true;
+    f["tomorrow"]["weather_code"] = true;
   }
-
   JsonDocument doc;
-  if (!httpGetJson(url, doc, &filt, 9000)) return false;
-  JsonObject cur = doc["current_condition"][0];
-  if (cur.isNull() || cur["temp_C"].isNull()) return false;
+  if (!httpGetJson(url, doc, &filt, 8000)) return false;
+  JsonObject cur = doc["current"];
+  if (cur.isNull() || cur["temperature"].isNull()) return false;
 
-  d.provider = 2;
-  d.weatherCode = wwoToWmo(jint(cur["weatherCode"]));
-  d.tempC = jnum(cur["temp_C"]);
+  d.provider = 1;
+  d.weatherCode = jint(cur["weather_code"], 3);
+  d.tempC = jnum(cur["temperature"]);
   d.tempMinC = d.tempC;
   d.tempMaxC = d.tempC;
   d.humidity = jint(cur["humidity"]);
-  d.windKmh = jnum(cur["windspeedKmph"]);
-  d.windDeg = jint(cur["winddirDegree"]);
+  d.windKmh = jnum(cur["wind"]) * 3.6f;
+  d.windDeg = 0;
 
-  const char* area = doc["nearest_area"][0]["areaName"][0]["value"] | "";
+  const char* city = doc["city"] | "";
   copyStr(d.location, sizeof(d.location),
-          cfg.city.length() ? cfg.city.c_str() : (area[0] ? area : "Погода"));
-  const char* ru = cur["lang_ru"][0]["value"] | "";
-  copyStr(d.description, sizeof(d.description), ru[0] ? ru : wmoDescRu(d.weatherCode));
+          city[0] ? city : (cfg.city.length() ? cfg.city.c_str() : "Погода"));
+  copyStr(d.description, sizeof(d.description), wmoDescRu(d.weatherCode));
 
-  JsonArray wdays = doc["weather"].as<JsonArray>();
-  if (wdays && wdays.size() > 0) {
-    JsonObject w0 = wdays[0];
-    if (!w0["maxtempC"].isNull()) d.tempMaxC = jnum(w0["maxtempC"]);
-    if (!w0["mintempC"].isNull()) d.tempMinC = jnum(w0["mintempC"]);
-    int mm = -1;
-    parseWttr12(w0["astronomy"][0]["sunrise"] | "", mm, d.sunrise);
-    parseWttr12(w0["astronomy"][0]["sunset"] | "", mm, d.sunset);
+  JsonObject today = doc["today"];
+  if (!today.isNull()) {
+    if (!today["temperature_min"].isNull()) d.tempMinC = jnum(today["temperature_min"]);
+    if (!today["temperature_max"].isNull()) d.tempMaxC = jnum(today["temperature_max"]);
   }
-
-  // Days after today (wttr.in returns today + two following days).
-  for (size_t di = 1; di < wdays.size() && di - 1 < WEATHER_FORECAST_DAYS; ++di) {
-    int k = (int)di - 1;
-    JsonObject wd = wdays[di];
+  JsonObject tmr = doc["tomorrow"];
+  if (!tmr.isNull()) {
     struct tm day;
-    if (parseYmd(wd["date"] | "", day)) d.days[k].wday = (int8_t)day.tm_wday;
-    if (!wd["maxtempC"].isNull()) d.days[k].tempMaxC = jnum(wd["maxtempC"]);
-    if (!wd["mintempC"].isNull()) d.days[k].tempMinC = jnum(wd["mintempC"]);
-    int maxPop = -1, noonCode = 3, bestNoonDist = 9999;
-    for (JsonObject h : wd["hourly"].as<JsonArray>()) {
-      int hm = jint(h["time"]);
-      int dist = abs((hm / 100) * 60 + (hm % 100) - 720);
-      if (dist < bestNoonDist) {
-        bestNoonDist = dist;
-        noonCode = wwoToWmo(jint(h["weatherCode"]));
-      }
-      int pop = jint(h["chanceofrain"]);
-      if (pop > maxPop) maxPop = pop;
-    }
-    d.days[k].weatherCode = noonCode;
-    d.days[k].precipChance = maxPop;
+    if (parseYmd(tmr["date"] | "", day)) d.days[0].wday = (int8_t)day.tm_wday;
+    d.days[0].weatherCode = jint(tmr["weather_code"], 3);
+    if (!tmr["temperature_min"].isNull()) d.days[0].tempMinC = jnum(tmr["temperature_min"]);
+    if (!tmr["temperature_max"].isNull()) d.days[0].tempMaxC = jnum(tmr["temperature_max"]);
+    if (!tmr["precipitation_probability"].isNull())
+      d.days[0].precipChance = (int)lroundf(jnum(tmr["precipitation_probability"]));
   }
-
-  time_t nowT = time(nullptr);
-  struct tm nowTm;
-  localtime_r(&nowT, &nowTm);
-  time_t hour0 = nowT - nowTm.tm_sec - nowTm.tm_min * 60;
-  bool anyHour = false;
-
-  for (int i = 0; i < WEATHER_ICON_HOURS; ++i) {
-    time_t target = hour0 + (time_t)i * 3600;
-    long bestDiff = LONG_MAX;
-    time_t prevDt = 0, nextDt = 0;
-    float bestT = d.tempC, prevT = 0.0f, nextT = 0.0f;
-    bool havePrev = false, haveNext = false;
-    int bestCode = d.weatherCode, bestPop = -1;
-    bool bestDay = true;
-
-    for (size_t di = 0; di < wdays.size(); ++di) {
-      JsonObject wd = wdays[di];
-      struct tm day;
-      if (!parseYmd(wd["date"] | "", day)) continue;
-      int riseM = -1, setM = -1;
-      char tmp[6];
-      parseWttr12(wd["astronomy"][0]["sunrise"] | "", riseM, tmp);
-      parseWttr12(wd["astronomy"][0]["sunset"] | "", setM, tmp);
-      for (JsonObject h : wd["hourly"].as<JsonArray>()) {
-        int hm = jint(h["time"]);
-        struct tm t = day;
-        t.tm_hour = hm / 100;
-        t.tm_min = hm % 100;
-        t.tm_sec = 0;
-        t.tm_isdst = -1;
-        time_t dt = mktime(&t);
-        if (dt <= 0) continue;
-        float temp = jnum(h["tempC"]);
-        int minuteOfDay = t.tm_hour * 60 + t.tm_min;
-        bool daylight = !isNightAt(minuteOfDay, riseM, setM);
-        if (dt <= target && (!havePrev || dt > prevDt)) { prevDt = dt; prevT = temp; havePrev = true; }
-        if (dt >= target && (!haveNext || dt < nextDt)) { nextDt = dt; nextT = temp; haveNext = true; }
-        long long diff = (long long)dt - (long long)target;
-        if (diff < 0) diff = -diff;
-        if (diff < bestDiff) {
-          bestDiff = (long)diff;
-          bestT = temp;
-          bestCode = wwoToWmo(jint(h["weatherCode"]));
-          bestPop = jint(h["chanceofrain"]);
-          bestDay = daylight;
-        }
-      }
-    }
-    if (bestDiff == LONG_MAX) break;
-    d.hourCode[i] = (int8_t)bestCode;
-    d.hourDay[i] = bestDay ? 1 : 0;
-    if (i < WEATHER_FORECAST_HOURS) {
-      float tv = bestT;
-      if (havePrev && haveNext && nextDt > prevDt) {
-        tv = prevT + (nextT - prevT) * ((float)(target - prevDt) / (float)(nextDt - prevDt));
-      } else if (havePrev && !haveNext) {
-        tv = prevT;
-      } else if (!havePrev && haveNext) {
-        tv = nextT;
-      }
-      d.hourTempC[i] = tv;
-      d.hourPrecip[i] = (int8_t)bestPop;
-    }
-    anyHour = true;
-  }
-  if (anyHour) d.hourStart = (int8_t)nowTm.tm_hour;
   return true;
+}
+
+static bool fetchWeatherService(WeatherData& d, WeatherConfig& cfg) {
+  String id = cfg.city.length() ? weatherCitySlug(cfg.city) : String();
+  for (int back = 0; back < 3; ++back) {
+    String branch = weatherServiceBranch(back);
+    if (!branch.length()) return false;
+    if (id.length() && fetchWeatherServiceById(d, cfg, id, branch)) return true;
+    if (cfg.hasCoords()) {
+      String nearId;
+      if (weatherServiceNearestId(cfg.lat, cfg.lon, branch, nearId) && nearId != id &&
+          fetchWeatherServiceById(d, cfg, nearId, branch))
+        return true;
+    }
+  }
+  return false;
 }
 
 bool weatherFetch(WeatherData& out, WeatherConfig& cfg) {
   initWeatherData(out);
   bool ok = false;
   if (cfg.hasOwm()) ok = fetchOwm(out, cfg);
-  if (!ok && cfg.hasFallback()) {
-    ok = fetchOpenMeteo(out, cfg);
-    if (!ok && cfg.hasFallback()) ok = fetchWttr(out, cfg);
-  }
+  if (!ok) ok = fetchWeatherService(out, cfg);
+  if (!ok && cfg.hasFallback()) ok = fetchOpenMeteo(out, cfg);
   if (!ok) return false;
   out.valid = true;
   time_t nowT = time(nullptr);
   finalizeWeather(out, nowT);
   LOGI(T_Main, printf, "Weather source: %s\n",
-       out.provider == 0 ? "OpenWeatherMap" : (out.provider == 1 ? "Open-Meteo" : "wttr.in"));
+       out.provider == 0 ? "OpenWeatherMap" : (out.provider == 1 ? "weather_service" : "Open-Meteo"));
   return true;
 }
 

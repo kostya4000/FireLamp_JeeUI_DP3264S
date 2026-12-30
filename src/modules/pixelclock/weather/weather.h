@@ -3,8 +3,9 @@
  *
  * Background FreeRTOS task fetches current conditions and forecast and
  * publishes a small snapshot struct the weather clock style reads.
- * Providers: OpenWeatherMap (if API key + city id are set), then Open-Meteo
- * (by coordinates or city name), then wttr.in. Configuration lives in the
+ * Providers: OpenWeatherMap (if API key + city id are set), then
+ * weather_service (static JSON by city name or nearest city by coordinates),
+ * then Open-Meteo (by coordinates or city name). Configuration lives in the
  * FireLamp "weather service" module profile (/weather.json).
  */
 
@@ -50,7 +51,7 @@ struct WeatherData {
   char sunset[6];        // "HH:MM"
   char location[40];     // place name (UTF-8), may be empty
   char description[48];  // current condition text (Russian)
-  uint8_t provider;      // 0 = OpenWeatherMap, 1 = Open-Meteo, 2 = wttr.in
+  uint8_t provider;      // 0 = OpenWeatherMap, 1 = weather_service, 2 = Open-Meteo
   WeatherDay days[WEATHER_FORECAST_DAYS];  // tomorrow onwards
   int8_t hourStart;      // local hour of hourTempC[0]; -1 when hourly data is missing
   float hourTempC[WEATHER_FORECAST_HOURS];
@@ -79,7 +80,8 @@ struct WeatherConfig {
 
 bool weatherLoadConfig(WeatherConfig& cfg);
 void weatherPersistConfig(const WeatherConfig& cfg);
-// Fetch weather through the provider chain: OpenWeatherMap -> Open-Meteo -> wttr.in.
+// Fetch weather through the provider chain:
+// OpenWeatherMap -> weather_service -> Open-Meteo.
 // `out` is fully initialized; returns true if any provider succeeded.
 bool weatherFetch(WeatherData& out, WeatherConfig& cfg);
 
